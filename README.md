@@ -344,7 +344,19 @@ git diff --check
 
 Follow issue-named branches, linked PRs, complete self-review, focused QA, and merge commits. Use the [OBS project dashboard](https://build.opensuse.org/project/show/home:klondikemarlen:omp-instance-control) to manage `home:klondikemarlen:omp-instance-control` and view build results. Publish only to its `omp-instance-control` package, repository `xUbuntu_26.04` (`x86_64`). The Launchpad PPA is retained for existing users, not for new uploads.
 
-Development commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. From a clean, merged release checkout, run:
+### Stage a Tagged Ubuntu Release
+
+Release from `main`, not a deployment branch. After merging and reviewing the version bump, tag the exact merge commit with the version in `debian/changelog` (`vX.Y.Z`) and push that tag. Do not move a published tag. **Prepare Ubuntu Release Sources** builds the `.dsc` and native source tarball. **Stage Ubuntu Release** attaches the pair as `ubuntu-source.tar` to the GitHub Release and triggers the unpublished Build Service package. The staging check compares both imported files with the tagged inputs and waits for the matching Ubuntu build.
+
+Staging follows the latest GitHub Release asset; a newer release can supersede an in-flight test. The `ubuntu-release-test` GitHub environment is restricted to `main`. Its `OBS_STAGING_RUNSERVICE` secret must belong only to the unpublished `home:klondikemarlen:omp-instance-control:source-staging/omp-instance-control` package. Never use the maintainer password or a production token. A successful staging build does not update the production APT archive.
+
+For an already published version, do not regenerate the source files. Dispatch **Prepare Ubuntu Release Sources** on `main` with the existing version tag, canonical OBS source revision (`srcmd5`), and the two previously reviewed SHA-256 hashes. For new versions, pushing the tag is sufficient.
+
+### Publish to the Production Archive
+
+For a release that passed staging, download `ubuntu-source.tar` from that exact GitHub version tag (not `latest`). Extract its `.dsc` and `.tar.xz` in an empty directory and compare both SHA-256 hashes with the staging run. Submit those same files to production; do not rebuild them.
+
+If preparing a release manually instead, the development commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. From a clean, merged release checkout, run:
 
 ```bash
 ./bin/dev package source

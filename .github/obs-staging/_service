@@ -1,0 +1,13 @@
+<services>
+  <service name="download_url" mode="serveronly">
+    <param name="protocol">https</param>
+    <param name="host">github.com</param>
+    <param name="path">klondikemarlen/omp-instance-control/releases/latest/download/ubuntu-source.tar</param>
+    <param name="filename">ubuntu-source.tar</param>
+  </service>
+  <service name="extract_file" mode="serveronly">
+    <param name="archive">_service:download_url:ubuntu-source.tar</param>
+    <param name="files">omp-instance-control_*.dsc</param>
+    <param name="files">omp-instance-control_*.tar.xz</param>
+  </service>
+</services>
