@@ -1,3 +1,9 @@
+omp-instance-control (3.2.1) resolute; urgency=medium
+
+  * Keep clients that disconnect during a status read from interrupting the managed OMP terminal.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 30 Nov 2026 13:17:11 -0700
+
 omp-instance-control (3.2.0) resolute; urgency=medium
 
   * Publish Ubuntu packages from the permanent Open Build Service archive.
