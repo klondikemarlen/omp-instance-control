@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.1 - 2026-11-30
+
+- A client that disconnects without reading a status reply no longer interrupts the managed terminal with a connection-reset error. The terminal remains available for subsequent requests.
+
 ## 3.2.0 - 2026-11-27
 
 - A cooperating trusted exit plugin can request a fresh managed session in an approved directory in the same terminal. The handoff requires a correlated clean exit and does not resume an existing conversation, even with automatic resume enabled.

@@ -749,8 +749,15 @@ export async function createTransport(scope, { env = process.env } = {}) {
       let bytes = 0
       let input = ""
       let handled = false
+      let isStatusRequest = false
+
       socket.on("close", () => clients.delete(socket))
-      socket.on("error", (error) => onError(error))
+      socket.on("error", (error) => {
+        // A status client can close before consuming its reply without leaving a mutation in doubt.
+        if (isStatusRequest && error.code === "ECONNRESET" && error.syscall === "read") return
+
+        onError(error)
+      })
       socket.on("data", async (chunk) => {
         if (handled) return
         bytes += Buffer.byteLength(chunk)
@@ -775,6 +782,8 @@ export async function createTransport(scope, { env = process.env } = {}) {
           const request = validateRequest(JSON.parse(input.slice(0, newline)))
           if (request.instanceId !== instanceId)
             throw new ProtocolError("INSTANCE_MISMATCH", "Request targets a different instance")
+
+          isStatusRequest = request.action === "status"
           let response
           let afterReply
           try {
