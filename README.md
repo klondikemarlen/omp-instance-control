@@ -14,14 +14,22 @@ The `ompi` executable is statically linked and does not require Node.js. OMP loa
 
 ## Installation
 
-The Ubuntu 26.04 (Resolute) package uses its own dedicated `ppa:klondikemarlen/omp-instance-control` archive. Install after the package has been published:
+For Ubuntu 26.04 (Resolute) on amd64, use the dedicated [Open Build Service (OBS) package](https://build.opensuse.org/package/show/home:klondikemarlen:omp-instance-control/omp-instance-control). Once that archive lists the package, download [omp-instance-control.sources](omp-instance-control.sources) from this repository. The file contains the archive’s public signing key, scoped to this APT source; no separate key download or global trust change is needed. From the download directory:
 
 ```bash
-sudo add-apt-repository ppa:klondikemarlen/omp-instance-control
-sudo apt update
+sudo install -m 0644 omp-instance-control.sources /etc/apt/sources.list.d/omp-instance-control.sources
+sudo apt-get update --error-on=any
+apt-cache policy omp-instance-control
+```
+
+Confirm that the candidate version comes from the OBS archive shown in the `.sources` file. Then install or upgrade in place:
+
+```bash
 sudo apt install omp-instance-control
 ompi control version
 ```
+
+If you installed from the [old Launchpad PPA](https://launchpad.net/~klondikemarlen/+archive/ubuntu/omp-instance-control), keep the package installed while switching. After verifying the OBS upgrade, you can disable the PPA in Ubuntu’s Software & Updates or leave it configured. The old archive remains available for existing users; new releases go to OBS.
 
 The package installs `/usr/bin/ompi` and the plugin under `/usr/share/omp-instance-control/`. `ompi` loads it automatically; no separate plugin installation is required for wrapped sessions. Existing processes retain their loaded modules; launch fresh processes after installation or upgrade.
 
@@ -334,24 +342,23 @@ git diff --check
 
 `make build` produces `dist/ompi` without cgo or runtime dependencies. The installed wrapper resolves its adapter relative to the real executable, not the working directory.
 
-Follow issue-named branches, linked PRs, complete self-review, focused QA, and merge commits. Create or verify the dedicated public [OMP Instance Control PPA](https://launchpad.net/~klondikemarlen/+archive/ubuntu/omp-instance-control) before uploading. Do not reuse another project's archive.
+Follow issue-named branches, linked PRs, complete self-review, focused QA, and merge commits. Publish only to the dedicated OBS project `home:klondikemarlen:omp-instance-control`, package `omp-instance-control`, repository `xUbuntu_26.04` (`x86_64`). The Launchpad PPA is retained for existing users, not for new uploads.
 
-Development commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. Run `./bin/dev sign` directly from the checkout; `./dev` is a directory containing the project plugin, not an executable. To use the shorter `dev sign`, add `PATH_add bin` to an ignored local `.envrc`, then run `direnv allow`. Your shell must have the direnv hook enabled; otherwise use `./bin/dev`.
-
-From a clean, committed release checkout, `dev package` prepares an unsigned source upload using only tracked files. `dev package binary` builds a local binary package. Both keep outputs under ignored `build/debian/` and remove their temporary staging tree after the build. Existing artifacts are never overwritten; keep them or increment `debian/changelog` before preparing another build.
-
-Run `dev sign` in your terminal to sign the current prepared upload. It selects the source/version from `debian/changelog`, sets `GPG_TTY`, and uses `debsign`'s normal maintainer-key selection. Install the helper once with `sudo apt install --no-install-recommends devscripts` if needed. Enter the existing key's passphrase locally; signing neither rebuilds nor uploads, and an already signed upload is left unchanged.
+Development commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. From a clean, merged release checkout, run:
 
 ```bash
-dev package
-dev sign
+./bin/dev package source
 source=$(dpkg-parsechangelog --show-field Source)
 version=$(dpkg-parsechangelog --show-field Version)
-dput ssh-ppa:klondikemarlen/omp-instance-control "build/debian/${source}_${version}_source.changes"
+git rev-parse HEAD
 ```
 
-SFTP uses your local username unless a `dput` login is configured; set it to your Launchpad account when the names differ.
+The wrapper archives only tracked files into ignored `build/debian/`, refuses to overwrite existing artifacts, and removes its temporary staging tree. The source descriptor `build/debian/${source}_${version}.dsc` names and checksums the native source tarball. Use a normal Debian version in `debian/changelog` that APT orders after the previous published package; do not reuse a version for changed sources. `./bin/dev package binary` can build a local package for diagnosis, but that binary is not the release artifact.
 
-Wait for Launchpad's Resolute/amd64 build and public package index before claiming publication. Download the released package, uninstall the isolated QA installation, reinstall that artifact, verify its version, and exercise standard commands, restart/resume, and `/ompi` autocomplete in fresh isolated OMP processes. Also uninstall/reinstall the public GitHub plugin and verify its version and ordinary-OMP peer controls in a fresh process. System installation additionally requires authorized apt access; isolated-root QA is not a system-install claim.
+Authenticate with [`osc`](https://openbuildservice.org/help/manuals/obs-user-guide/cha-obs-osc) for `https://api.opensuse.org`. In a separate empty directory, check out the canonical package with `osc -A https://api.opensuse.org checkout home:klondikemarlen:omp-instance-control omp-instance-control`. In that OBS checkout, copy in the new `.dsc` and exactly the source tarball it names, then use `osc add` on the new files. Use `osc rm` on the superseded `.dsc` and source tarball if present. Review `osc status` and commit both files together with `osc commit -m "Release VERSION from GIT_COMMIT"`, replacing the placeholders with the package version and reviewed Git commit. Do not upload `_source.changes`, `_source.buildinfo`, local `.deb` files, or a personal signing key. OBS builds the binary and signs the published APT index; Launchpad source signing and `dput` are not part of this release.
+
+Wait for `osc results` to show a successful `xUbuntu_26.04/x86_64` build for the intended OBS source revision. For the first release, publishing is disabled on both the project and the package. After verifying the build, enable publishing for the target in both places. Verify the published `Release.key` fingerprint against the [canonical project's Signing Keys page](https://build.opensuse.org/projects/home:klondikemarlen:omp-instance-control/signing_keys) and the key in [omp-instance-control.sources](omp-instance-control.sources). Verify the archive signature by running APT update with that source in a disposable Ubuntu 26.04 amd64 environment. Confirm `apt-cache policy omp-instance-control` lists the exact intended version from OBS before announcing availability.
+
+For the cutover, start the disposable environment with the previous PPA package installed. Add the OBS source, verify that APT selects the OBS candidate, and upgrade without purging first. Then remove and reinstall the exact OBS version with APT and verify the installed package with `dpkg-query -W omp-instance-control` and the application with `ompi control version`. In fresh isolated OMP processes, exercise standard commands, `/ompi` autocomplete, and a settled restart that reopens the same saved session and working directory. Also uninstall/reinstall the public GitHub plugin and verify its version and ordinary-OMP peer controls in a fresh process. Do not change workstation APT sources or the operator’s OMP configuration for release QA.
 
 Runtime QA uses isolated homes/config roots and real terminals. Verify current session/cwd, fresh module loading, profile isolation, duplicate-request coalescing, normal exit, and settlement with queued prompts/background delivery. Do not change the operator's configured models, credentials, or plugins during QA.
