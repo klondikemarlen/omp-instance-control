@@ -1,24 +1,9 @@
-name: Prepare Ubuntu Release Sources
+name: Test and Prepare Ubuntu Release Sources
 
 on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
-  workflow_dispatch:
-    inputs:
-      source_tag:
-        description: Full release tag (vX.Y.Z) to replay from origin/main
-        required: true
-        type: string
-      obs_srcmd5:
-        description: Canonical OBS srcmd5 for an already published version (bootstrap only)
-        type: string
-      dsc_sha256:
-        description: Reviewed SHA-256 of the canonical .dsc (bootstrap only)
-        type: string
-      tar_sha256:
-        description: Reviewed SHA-256 of the canonical .tar.xz (bootstrap only)
-        type: string
 
 permissions:
   contents: read
@@ -27,20 +12,20 @@ jobs:
   prepare:
     if: >-
       github.repository == 'klondikemarlen/omp-instance-control' &&
-      ((github.event_name == 'push' && github.event.created && github.ref_type == 'tag') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      github.event_name == 'push' && github.event.created && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      SOURCE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.source_tag }}
+      SOURCE_TAG: ${{ github.ref_name }}
     steps:
-      - name: Check Out the Workflow Revision
+      - name: Check Out the Tag Push Commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Select the Tagged Mainline Commit
+      - name: Verify the Current Tag and Mainline Commit
         shell: bash
         run: |
           if [[ ! $SOURCE_TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -51,7 +36,7 @@ jobs:
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main \
             "refs/tags/$SOURCE_TAG:refs/release-input/tag"
           source_sha=$(git rev-parse --verify 'refs/release-input/tag^{commit}')
-          if [[ $GITHUB_EVENT_NAME == push && $source_sha != "$(git rev-parse HEAD)" ]]; then
+          if [[ $source_sha != "$(git rev-parse HEAD)" ]]; then
             echo 'The release tag no longer resolves to the triggering commit.' >&2
             exit 1
           fi
@@ -61,26 +46,31 @@ jobs:
             exit 1
           fi
 
-          git worktree add --detach "$RUNNER_TEMP/release-source" "$source_sha"
-
-      - name: Install Debian Source Tools
+      - name: Install Test and Debian Source Tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends dpkg-dev xz-utils
+          sudo apt-get install --yes --no-install-recommends bash-completion dpkg-dev make xz-utils
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Test the Tagged Checkout
+        run: npm test
 
       - name: Prepare and Verify the Debian Source Pair
-        env:
-          OBS_SRCMD5: ${{ inputs.obs_srcmd5 }}
-          DSC_SHA256: ${{ inputs.dsc_sha256 }}
-          TAR_SHA256: ${{ inputs.tar_sha256 }}
-        run: |
-          python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/release-source" "$RUNNER_TEMP/obs-source" \
-            "$SOURCE_TAG" "$OBS_SRCMD5" "$DSC_SHA256" "$TAR_SHA256"
+        run: python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/obs-source" "$SOURCE_TAG"
 
-      - name: Upload the Reviewed Source Inputs
+      - name: Upload the Tested Source Inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: obs-source-${{ env.SOURCE_TAG }}-${{ github.run_attempt }}
+          name: tested-ubuntu-source-${{ env.SOURCE_TAG }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/obs-source/
           if-no-files-found: error
           retention-days: 7
