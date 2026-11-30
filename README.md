@@ -354,7 +354,9 @@ For an already published version, do not regenerate the source files. Dispatch *
 
 ### Publish to the Production Archive
 
-For a release that passed staging, download `ubuntu-source.tar` from that exact GitHub version tag (not `latest`). Extract its `.dsc` and `.tar.xz` in an empty directory and compare both SHA-256 hashes with the staging run. Submit those same files to production; do not rebuild them.
+**Pushing a new stable version tag authorizes publication.** After staging passes, the same workflow submits the `.dsc` and `.tar.xz` from that exact GitHub Release to production and checks the signed APT index and binary. No second tag or approval is required. A manual replay of source preparation tests staging only. Retry a failed production job on its original run rather than moving the tag.
+
+Before the first release, configure the `ubuntu-release-production` GitHub environment for the `main` deployment branch only, with no required reviewer. Set `OBS_PRODUCTION_USER` as an environment variable and `OBS_PRODUCTION_PASSWORD` as an environment secret for a dedicated OBS account with write access only to the canonical package. Never use a personal account or the staging token. Keep the workflow as the sole production writer; pause releases and wait for in-flight runs to finish before an emergency manual upload.
 
 If preparing a release manually instead, the development commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. From a clean, merged release checkout, run:
 
