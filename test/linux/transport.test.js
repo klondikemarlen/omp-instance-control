@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { channel } from "node:diagnostics_channel"
 import fsPromises from "node:fs/promises"
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, chmod } from "node:fs/promises"
 import http from "node:http"
@@ -53,6 +54,29 @@ function makeRequest(instanceId = INSTANCE_A, requestId = "request-1") {
 
 function transportFor(root, scope) {
   return createTransport(scope, { env: { ...process.env, XDG_RUNTIME_DIR: root } })
+}
+
+async function disconnectBeforeReading(socketPath, request) {
+  const closed = Promise.withResolvers()
+  const client = net.createConnection(socketPath)
+  client.pause()
+  client.on("error", closed.reject)
+
+  const serverSockets = channel("net.server.socket")
+  const observeConnection = ({ socket }) => {
+    // Let the reply reach the kernel before closing the client with unread data.
+    socket.once("finish", () => client.destroy())
+    socket.once("close", () => closed.resolve(socket.errored))
+  }
+  serverSockets.subscribe(observeConnection)
+
+  try {
+    client.write(`${JSON.stringify(request)}\n`)
+    return await closed.promise
+  } finally {
+    serverSockets.unsubscribe(observeConnection)
+    client.destroy()
+  }
 }
 
 afterEach(async () => {
@@ -333,6 +357,78 @@ test("when socket requests fail admission, dispatch reports protocol errors and 
     assert.equal(mismatch.instanceId, INSTANCE_A)
     assert.equal(mismatch.ok, false)
     assert.equal(mismatch.error.code, "INSTANCE_MISMATCH")
+  } finally {
+    await server.close()
+  }
+})
+
+test("when a status client closes without reading its reply, the next status request succeeds quietly", async () => {
+  // Arrange
+  const root = await createRoot()
+  const transport = await transportFor(root, SCOPE_A)
+  const record = makeRecord(SCOPE_A)
+  const socketPath = path.join(transport.directory, `${INSTANCE_A}.sock`)
+  const reportedErrors = []
+  const server = await transport.serve(
+    INSTANCE_A,
+    () => ({
+      data: {
+        state: "running",
+      },
+    }),
+    (error) => reportedErrors.push(error)
+  )
+
+  try {
+    // Act
+    const reset = await disconnectBeforeReading(socketPath, makeRequest())
+    const response = await transport.request(record, makeRequest(INSTANCE_A, "next-status"))
+
+    // Assert
+    assert.equal(reset?.code, "ECONNRESET")
+    assert.equal(reset.syscall, "read")
+    assert.deepEqual(response, {
+      version: 1,
+      instanceId: INSTANCE_A,
+      requestId: "next-status",
+      ok: true,
+      data: {
+        state: "running",
+      },
+    })
+    assert.deepEqual(reportedErrors, [])
+  } finally {
+    await server.close()
+  }
+})
+
+test("when a send client closes without reading its acknowledgement, the reset is reported", async () => {
+  // Arrange
+  const root = await createRoot()
+  const transport = await transportFor(root, SCOPE_A)
+  const socketPath = path.join(transport.directory, `${INSTANCE_A}.sock`)
+  const request = createMessageRequest(INSTANCE_A, "A peer message", "steer")
+  const reportedErrors = []
+  const server = await transport.serve(
+    INSTANCE_A,
+    (request) => ({
+      data: {
+        state: "submitted",
+        messageId: request.requestId,
+        delivery: request.message.delivery,
+      },
+    }),
+    (error) => reportedErrors.push(error)
+  )
+
+  try {
+    // Act
+    const reset = await disconnectBeforeReading(socketPath, request)
+
+    // Assert
+    assert.equal(reset?.code, "ECONNRESET")
+    assert.equal(reset.syscall, "read")
+    assert.deepEqual(reportedErrors, [reset])
   } finally {
     await server.close()
   }
