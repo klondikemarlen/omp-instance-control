@@ -30,7 +30,6 @@ source = f"/source/{project}/{package}"
 api = "https://api.opensuse.org"
 repo = f"klondikemarlen/{package}"
 sha = "a" * 40
-mode = (fixture / "mode").read_text()
 
 if client.name == "git":
     repository = fixture / "scratch"
@@ -49,12 +48,10 @@ if client.name == "git":
     ]:
         pass
     elif args == ["rev-list", "--first-parent", "refs/heads/main"]:
-        main_commit = "b" if mode == "off-main" else "a"
-        print(main_commit * 40)
+        sys.stdout.write((fixture / "main-history").read_text())
     else:
         assert args == ["show", f"{'a' * 40}:debian/changelog"], args
-        debian_version = "3.3.0~trial1" if mode == "unsupported-changelog" else "3.3.0"
-        print(f"{package} ({debian_version}) unstable; urgency=medium\\n\\n  * Release.\\n\\n -- Maintainer <maintainer@example.org>  Mon, 30 Nov 2026 00:00:00 +0000")
+        sys.stdout.write((fixture / "debian-changelog").read_text())
     sys.exit()
 
 if client.name == "gh":
@@ -70,10 +67,11 @@ if client.name == "gh":
         "run", "download", "91", "--repo", f"github.com/{repo}",
         "--name", f"tested-ubuntu-source-{sha}-2", "--dir",
     ], args
-    if mode == "expired-artifact":
+    artifact = fixture / "artifact"
+    if not artifact.is_dir():
         sys.exit("artifact no longer available")
 
-    shutil.copytree(fixture / "artifact", Path(args[-1]), dirs_exist_ok=True, symlinks=True)
+    shutil.copytree(artifact, Path(args[-1]), dirs_exist_ok=True, symlinks=True)
     sys.exit()
 
 assert args[:2] == ["-A", api], args
@@ -93,8 +91,9 @@ def directory(rev):
 
 if command == "checkout":
     assert args[1:3] == ["--unexpand-link", "--output-dir"] and args[4:] == [project, package], args
-    if mode == "interactive-login":
-        assert input("Local osc login prompt: ") == "fixture reply"
+    login_reply = fixture / "osc-login-reply"
+    if login_reply.exists():
+        assert input("Local osc login prompt: ") == login_reply.read_text()
 
     worktree = Path(args[3])
     shutil.copytree(current, worktree)
@@ -109,30 +108,27 @@ elif command == "add":
     assert all(Path(filename).is_file() for filename in args[1:])
 elif command == "commit":
     assert args[1:] == ["--skip-local-service-run", "-m", f"Release 3.3.0 from {'a' * 40}"], args
-    if mode == "outdated":
-        print("checkout outdated", file=sys.stderr)
-        sys.exit(1)
+    commit_error = fixture / "osc-commit-error"
+    if commit_error.exists():
+        sys.exit(commit_error.read_text())
+
     shutil.rmtree(current)
     shutil.copytree(Path.cwd(), current, ignore=shutil.ignore_patterns(".osc"))
-    next_rev = "4" if mode == "intervening" else "3"
+    next_rev = (fixture / "osc-commit-revision").read_text()
     revision.write_text(next_rev)
     (Path.cwd() / ".osc/_files").write_text(directory(next_rev))
 elif args == ["api", f"{source}/_history"]:
-    version = {
-        "historical-newer": "3.4.0",
-        "historical-equal": "3.3.0",
-    }.get(mode, "3.2.1")
-    print(f"<revisionlist><revision><version>{version}</version></revision></revisionlist>")
+    sys.stdout.write((fixture / "obs-history.xml").read_text())
 elif args == ["api", f"{source}?rev=latest"]:
     print(directory(revision.read_text()))
 elif command == "api":
     path, pin = args[1].split("?rev=")
     assert path.startswith(source + "/") and pin == revision.read_text() * 32
     filename = path.split("/")[-1]
-    content = (current / filename).read_bytes()
-    if mode == "bad-readback" and filename.endswith(".tar.xz"):
-        content += b"changed"
-    sys.stdout.buffer.write(content)
+    pinned_file = fixture / "obs-pinned-files" / pin / filename
+    if not pinned_file.exists():
+        pinned_file = current / filename
+    sys.stdout.buffer.write(pinned_file.read_bytes())
 else:
     raise AssertionError(args)
 """
@@ -144,8 +140,9 @@ from pathlib import Path
 fixture = Path(__file__).parent.parent
 with (fixture / "signed-verifier-calls").open("a") as calls:
     print(*sys.argv[1:], file=calls)
-if (fixture / "mode").read_text() == "unverified-apt":
-    sys.exit("No signed APT package yet")
+verification_error = fixture / "signed-verification-error"
+if verification_error.exists():
+    sys.exit(verification_error.read_text())
 """
 
 
@@ -183,6 +180,24 @@ class ProductionPublicationTest(unittest.TestCase):
         self.tested = source_pair(VERSION)
         self.set_canonical(source_pair("3.2.1"))
         self.set_artifact(self.tested)
+        (self.fixture / "main-history").write_text(f"{SOURCE_SHA}\n")
+        (self.fixture / "osc-commit-revision").write_text("3")
+        self.write_changelog(VERSION)
+        self.set_obs_history("3.2.1")
+        self.set_workflow_run()
+
+    def write_changelog(self, version):
+        (self.fixture / "debian-changelog").write_text(
+            f"{PACKAGE} ({version}) unstable; urgency=medium\n"
+            "\n"
+            "  * Release.\n"
+            "\n"
+            " -- Maintainer <maintainer@example.org>  Mon, 30 Nov 2026 00:00:00 +0000\n"
+        )
+
+    def set_obs_history(self, *versions):
+        revisions = "".join(f"<revision><version>{version}</version></revision>" for version in versions)
+        (self.fixture / "obs-history.xml").write_text(f"<revisionlist>{revisions}</revisionlist>")
 
     def set_canonical(self, pair):
         for file in self.canonical.iterdir():
@@ -204,8 +219,7 @@ class ProductionPublicationTest(unittest.TestCase):
             else:
                 file.write_bytes(contents)
 
-    def publish(self, mode="", *, commit=SOURCE_SHA, user_input="", run_overrides=None):
-        (self.fixture / "mode").write_text(mode)
+    def set_workflow_run(self, **overrides):
         repository = {
             "full_name": f"klondikemarlen/{PACKAGE}",
         }
@@ -221,11 +235,12 @@ class ProductionPublicationTest(unittest.TestCase):
             "status": "completed",
             "conclusion": "success",
         }
-        if run_overrides is not None:
-            run.update(run_overrides)
+        run.update(overrides)
         (self.fixture / "workflow-runs.json").write_text(json.dumps({
             "workflow_runs": [run],
         }))
+
+    def publish(self, *, commit=SOURCE_SHA, user_input=""):
         environment = {
             "HOME": str(self.home),
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -290,13 +305,15 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assertNotIn("commit", (self.fixture / "osc-calls").read_text().splitlines())
 
     def test_a_previous_newer_revision_blocks_submission_even_after_rollback(self):
-        result = self.publish("historical-newer")
+        self.set_obs_history("3.4.0", "3.2.1")
+        result = self.publish()
 
         self.assert_not_verified(result, "canonical OBS has already reached 3.4.0")
         self.assertEqual((self.fixture / "revision").read_text(), "2")
 
     def test_a_historical_version_cannot_be_reintroduced_after_rollback(self):
-        result = self.publish("historical-equal")
+        self.set_obs_history("3.3.0", "3.2.1")
+        result = self.publish()
 
         self.assert_not_verified(result, "Refusing to republish historical version")
         self.assertEqual((self.fixture / "revision").read_text(), "2")
@@ -324,7 +341,8 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assert_rejected_before_obs(result, "Missing expected regular file")
 
     def test_expired_artifact_is_not_built_locally(self):
-        result = self.publish("expired-artifact")
+        shutil.rmtree(self.artifact)
+        result = self.publish()
 
         self.assert_rejected_before_obs(result, "GitHub run 91 attempt 2. The artifact may have expired")
 
@@ -352,17 +370,20 @@ class ProductionPublicationTest(unittest.TestCase):
         }
         for field, invalid_value in invalid_fields.items():
             with self.subTest(field=field):
-                result = self.publish(run_overrides={field: invalid_value})
+                self.set_workflow_run(**{field: invalid_value})
+                result = self.publish()
 
                 self.assert_rejected_before_obs(result, "No successful Ubuntu source test run on main")
 
     def test_a_commit_outside_canonical_main_is_not_publishable(self):
-        result = self.publish("off-main")
+        (self.fixture / "main-history").write_text(f"{'b' * 40}\n")
+        result = self.publish()
 
         self.assert_rejected_before_obs(result, "requested commit is not on canonical main")
 
     def test_the_tested_commit_must_have_a_stable_debian_version(self):
-        result = self.publish("unsupported-changelog")
+        self.write_changelog("3.3.0~trial1")
+        result = self.publish()
 
         self.assert_rejected_before_obs(result, "Expected a stable X.Y.Z Debian version")
 
@@ -377,32 +398,41 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assert_rejected_before_obs(result, "Could not lock local publishing")
 
     def test_outdated_checkout_is_not_retried_or_reported_as_success(self):
-        result = self.publish("outdated")
+        (self.fixture / "osc-commit-error").write_text("checkout outdated")
+        result = self.publish()
 
         self.assert_not_verified(result, "checkout may be outdated")
         self.assertEqual((self.fixture / "revision").read_text(), "2")
         self.assertEqual((self.fixture / "osc-calls").read_text().splitlines().count("commit"), 1)
 
     def test_intervening_revision_is_not_certified_for_publication(self):
-        result = self.publish("intervening")
+        (self.fixture / "osc-commit-revision").write_text("4")
+        result = self.publish()
 
         self.assert_not_verified(result, "A concurrent OBS revision intervened")
 
     def test_changed_readback_is_not_certified_for_publication(self):
-        result = self.publish("bad-readback")
+        pinned_files = self.fixture / "obs-pinned-files" / ("3" * 32)
+        pinned_files.mkdir(parents=True)
+        (pinned_files / f"{PACKAGE}_{VERSION}.tar.xz").write_bytes(b"changed published source")
+        result = self.publish()
 
         self.assert_not_verified(result, "Committed OBS source bytes do not match the tested source pair")
 
     def test_allows_a_normal_interactive_osc_login(self):
-        result = self.publish("interactive-login", user_input="fixture reply\n")
+        (self.fixture / "osc-login-reply").write_text("fixture reply")
+        result = self.publish(user_input="fixture reply\n")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Local osc login prompt:", result.stdout)
 
     def test_an_unverified_apt_package_can_be_rechecked_without_resubmission(self):
-        first_attempt = self.publish("unverified-apt")
+        verification_error = self.fixture / "signed-verification-error"
+        verification_error.write_text("No signed APT package yet")
+        first_attempt = self.publish()
         self.assert_rejected(first_attempt, "Ubuntu APT publication was not verified")
 
+        verification_error.unlink()
         retry = self.publish()
 
         self.assertEqual(retry.returncode, 0, retry.stderr)
