@@ -11,6 +11,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[2] / ".github/scripts/publish-ubuntu-production.sh"
 PACKAGE = "omp-instance-control"
 TAG = "v3.3.0"
+SOURCE_SHA = "a" * 40
 PASSWORD = "isolated-test-password"
 
 # Deliberately use the CLI boundary. No GitHub, OBS, credentials, or release tags are real.
@@ -29,14 +30,17 @@ source = f"/source/{project}/{package}"
 api = "https://api.opensuse.org"
 
 if client.name == "git":
-    if args == ["rev-parse", "--verify", "refs/tags/v3.3.0^{commit}"]:
-        print("a" * 40)
+    if args == ["fetch", "--no-tags", "origin", "refs/tags/v3.3.0"]:
+        pass
+    elif args == ["rev-parse", "--verify", "FETCH_HEAD^{commit}"]:
+        mode = (fixture / "mode").read_text()
+        print(("b" if mode == "moved-tag" else "a") * 40)
     else:
         assert args == ["show", f"{'a' * 40}:debian/changelog"], args
         print(f"{package} (3.3.0) unstable; urgency=medium\\n\\n  * Release.\\n\\n -- Release Bot <bot@example.org>  Mon, 30 Nov 2026 00:00:00 +0000")
     sys.exit()
 
-assert "OBS_PRODUCTION_PASSWORD" not in os.environ
+assert "OBS_TESTED_RELEASE_PASSWORD" not in os.environ
 if client.name == "gh":
     assert args[:-1] == ["release", "download", "v3.3.0", "--repo", f"klondikemarlen/{package}", "--pattern", "ubuntu-source.tar", "--dir"], args
     shutil.copy(fixture / "bundle.tar", Path(args[-1]) / "ubuntu-source.tar")
@@ -125,10 +129,10 @@ class ProductionPublicationTest(unittest.TestCase):
             executable.write_text(CLIENT)
             executable.chmod(0o700)
 
-        self.staged = source_pair("3.3.0")
+        self.tested = source_pair("3.3.0")
         self.previous = source_pair("3.2.1")
         self.set_canonical(self.previous)
-        self.set_bundle(self.staged)
+        self.set_bundle(self.tested)
         self.output = self.fixture / "outputs"
 
     def set_canonical(self, pair):
@@ -153,11 +157,11 @@ class ProductionPublicationTest(unittest.TestCase):
             "TMPDIR": str(self.scratch),
             "GITHUB_OUTPUT": str(self.output),
             "OBS_PRODUCTION_USER": username,
-            "OBS_PRODUCTION_PASSWORD": PASSWORD,
+            "OBS_TESTED_RELEASE_PASSWORD": PASSWORD,
         }
-        hashes = [hashlib.sha256(contents).hexdigest() for contents in self.staged.values()]
+        hashes = [hashlib.sha256(contents).hexdigest() for contents in self.tested.values()]
         return subprocess.run(
-            ["bash", "-x", str(SCRIPT), TAG, *hashes],
+            ["bash", "-x", str(SCRIPT), TAG, SOURCE_SHA, *hashes],
             cwd=self.fixture,
             env=environment,
             capture_output=True,
@@ -177,13 +181,13 @@ class ProductionPublicationTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.output.read_text(), f"revision=3\nsrcmd5={'3' * 32}\n")
-        self.assertEqual({file.name: file.read_bytes() for file in self.canonical.iterdir()}, self.staged)
+        self.assertEqual({file.name: file.read_bytes() for file in self.canonical.iterdir()}, self.tested)
         self.assertEqual((self.fixture / "osc-calls").read_text().splitlines().count("commit"), 1)
         self.assertNotIn(PASSWORD, result.stderr + result.stdout)
         self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_same_version_with_identical_bytes_is_a_no_op(self):
-        self.set_canonical(self.staged)
+        self.set_canonical(self.tested)
         result = self.publish()
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -191,7 +195,7 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assertNotIn("commit", (self.fixture / "osc-calls").read_text().splitlines())
 
     def test_same_version_with_changed_bytes_cannot_be_replaced(self):
-        changed = dict(self.staged)
+        changed = dict(self.tested)
         changed[f"{PACKAGE}_3.3.0.tar.xz"] = b"older bytes for this version"
         self.set_canonical(changed)
         result = self.publish()
@@ -213,15 +217,21 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assertEqual((self.fixture / "revision").read_text(), "2")
 
     def test_either_release_asset_hash_mismatch_prevents_any_obs_command(self):
-        for member in self.staged:
+        for member in self.tested:
             with self.subTest(member=member):
-                changed = dict(self.staged)
-                changed[member] += b"changes after staging"
+                changed = dict(self.tested)
+                changed[member] += b"changes after the source was tested"
                 self.set_bundle(changed)
                 result = self.publish()
 
-                self.assert_rejected(result, "does not match both verified staging digests")
+                self.assert_rejected(result, "does not match both tested source digests")
                 self.assertFalse((self.fixture / "osc-calls").exists())
+
+    def test_tag_moved_after_the_release_upload_prevents_any_obs_command(self):
+        result = self.publish("moved-tag")
+
+        self.assert_rejected(result, "current release tag does not match the tested commit")
+        self.assertFalse((self.fixture / "osc-calls").exists())
 
     def test_outdated_checkout_is_not_retried_or_reported_as_success(self):
         result = self.publish("outdated")
@@ -238,7 +248,7 @@ class ProductionPublicationTest(unittest.TestCase):
     def test_changed_readback_is_not_certified_for_publication(self):
         result = self.publish("bad-readback")
 
-        self.assert_rejected(result, "Committed OBS source bytes do not match verified staging")
+        self.assert_rejected(result, "Committed OBS source bytes do not match the tested source pair")
 
     def test_personal_maintainer_credentials_are_rejected(self):
         result = self.publish(username="KlondikeMarlen")
