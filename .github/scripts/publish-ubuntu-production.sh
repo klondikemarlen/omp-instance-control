@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
-# Run after exact staging verification, under the Ubuntu release workflow's writer lock.
+# Run after the tested source pair is attached to its GitHub Release, under the workflow's writer lock.
 set +x
 set -euo pipefail
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-(( $# == 3 )) || fail 'Usage: publish-ubuntu-production.sh TAG DSC_SHA256 TAR_SHA256'
+(( $# == 4 )) || fail 'Usage: publish-ubuntu-production.sh TAG SOURCE_SHA DSC_SHA256 TAR_SHA256'
 tag=$1
-dsc_hash=$2
-tar_hash=$3
+source_sha=$2
+dsc_hash=$3
+tar_hash=$4
 [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'Expected a stable vX.Y.Z tag.'
-[[ $dsc_hash =~ ^[0-9a-f]{64}$ && $tar_hash =~ ^[0-9a-f]{64}$ ]] || fail 'Expected both staged SHA-256 digests.'
+[[ $source_sha =~ ^[0-9a-f]{40}$ ]] || fail 'Expected the tested Git commit SHA.'
+[[ $dsc_hash =~ ^[0-9a-f]{64}$ && $tar_hash =~ ^[0-9a-f]{64}$ ]] || fail 'Expected both tested source SHA-256 digests.'
 
 bot_user=${OBS_PRODUCTION_USER:-}
-bot_password=${OBS_PRODUCTION_PASSWORD:-}
-unset OBS_PRODUCTION_USER OBS_PRODUCTION_PASSWORD
+bot_password=${OBS_TESTED_RELEASE_PASSWORD:-}
+unset OBS_PRODUCTION_USER OBS_TESTED_RELEASE_PASSWORD
 [[ $bot_user =~ ^[A-Za-z0-9_.-]+$ && ${bot_user,,} != klondikemarlen ]] || fail 'Configure OBS_PRODUCTION_USER for the dedicated package bot.'
 [[ -n $bot_password && $bot_password != *[[:cntrl:]]* && $bot_password != [[:space:]]* && $bot_password != *[[:space:]] ]] ||
-  fail 'Configure a nonempty, single-line OBS_PRODUCTION_PASSWORD for the package bot.'
+  fail 'Configure a nonempty, single-line OBS_TESTED_RELEASE_PASSWORD for the package bot.'
 
 package=omp-instance-control
 repository=klondikemarlen/$package
@@ -28,9 +30,11 @@ source=/source/$project/$package
 version=${tag#v}
 dsc=${package}_$version.dsc
 tarball=${package}_$version.tar.xz
-source_sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+git fetch --no-tags origin "refs/tags/$tag"
+[[ $(git rev-parse --verify 'FETCH_HEAD^{commit}') == "$source_sha" ]] ||
+  fail 'The current release tag does not match the tested commit.'
 [[ $(git show "$source_sha:debian/changelog" | dpkg-parsechangelog -l- -SVersion) == "$version" ]] ||
-  fail 'The local release tag and Debian changelog version differ.'
+  fail 'The tested commit and Debian changelog version differ.'
 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -49,7 +53,7 @@ done
 pair_matches() {
   printf '%s  %s\n%s  %s\n' "$dsc_hash" "$dsc" "$tar_hash" "$tarball" | sha256sum --check --status -
 }
-(cd "$scratch/release" && pair_matches) || fail 'The exact release asset does not match both verified staging digests.'
+(cd "$scratch/release" && pair_matches) || fail 'The release asset does not match both tested source digests.'
 
 # The account must have maintainer access to this package only, not to the project.
 printf '[general]\napiurl = %s\n[%s]\nuser = %s\npass = %s\n' "$api" "$api" "$bot_user" "$bot_password" > "$scratch/oscrc"
@@ -146,7 +150,7 @@ for file in "$dsc" "$tarball"; do
   run_osc api "$source/$file?rev=$srcmd5" > "$scratch/release/$file" ||
     fail "Could not read back $file at committed OBS source $srcmd5."
 done
-(cd "$scratch/release" && pair_matches) || fail 'Committed OBS source bytes do not match verified staging.'
+(cd "$scratch/release" && pair_matches) || fail 'Committed OBS source bytes do not match the tested source pair.'
 current=$(run_osc api "$source?rev=latest" | source_identity)
 [[ $current == "$committed" ]] || fail 'The canonical OBS revision changed during publication.'
 

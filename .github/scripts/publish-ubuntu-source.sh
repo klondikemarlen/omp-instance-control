@@ -3,37 +3,39 @@
 set -euo pipefail
 
 fail() { echo "$*" >&2; exit 1; }
-run=$(jq -ce '.workflow_run | select(.path == ".github/workflows/prepare-obs-source.yml")' "$GITHUB_EVENT_PATH")
+run=$(jq -ce '.workflow_run | select(
+  .path == ".github/workflows/prepare-obs-source.yml" and
+  .name == "Test and Prepare Ubuntu Release Sources" and
+  .event == "push" and .conclusion == "success"
+)' "$GITHUB_EVENT_PATH") || fail 'Expected a successful tag-push run of the release test workflow.'
 run_id=$(jq -r '.id' <<<"$run")
 attempt=$(jq -r '.run_attempt' <<<"$run")
-run_sha=$(jq -r '.head_sha' <<<"$run")
-
-on_main() { git rev-list --first-parent origin/main | grep -Fx "$1" >/dev/null; }
-on_main "$run_sha" || fail 'The producer workflow did not run at a reviewed mainline commit.'
-artifact=$(gh api --paginate "repos/$GH_REPO/actions/runs/$run_id/artifacts" \
-  --jq '.artifacts[] | select(.expired == false) | .name' | grep -E "^obs-source-v[0-9]+\.[0-9]+\.[0-9]+-$attempt$")
-tag=${artifact#obs-source-}
-tag=${tag%-"$attempt"}
-[[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'Expected one versioned artifact.'
-source_sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-on_main "$source_sha" || fail 'The release tag is not on main.'
-if [[ $(jq -r '.event' <<<"$run") == push ]]; then
-  [[ $source_sha == "$run_sha" && $tag == "$(jq -r '.head_branch' <<<"$run")" ]] || fail 'Release tag differs from the triggering push.'
-fi
+source_sha=$(jq -r '.head_sha' <<<"$run")
+tag=$(jq -r '.head_branch' <<<"$run")
+[[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'Expected a stable vX.Y.Z release tag.'
+git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main "refs/tags/$tag:refs/release-input/tag"
+[[ $(git rev-parse --verify 'refs/release-input/tag^{commit}') == "$source_sha" ]] ||
+  fail 'The current release tag does not match the tested commit.'
+git rev-list --first-parent origin/main | grep -Fx "$source_sha" >/dev/null ||
+  fail 'The tested commit is not on main.'
 version=${tag#v}
 [[ $(git show "$source_sha:debian/changelog" | dpkg-parsechangelog -l- -SVersion) == "$version" ]] || fail 'Tag and Debian version differ.'
 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
-gh run download "$run_id" -n "$artifact" --dir inputs
+gh run download "$run_id" -n "tested-ubuntu-source-$tag-$attempt" --dir inputs
 cd inputs
 dsc=omp-instance-control_$version.dsc
 tarball=omp-instance-control_$version.tar.xz
 for file in "$dsc" "$tarball" SHA256SUMS; do
   [[ -f $file && ! -L $file ]] || fail "Missing expected regular file: $file"
 done
-{ printf '# source-sha: %s\n' "$source_sha"; sha256sum "$dsc" "$tarball"; } | cmp - SHA256SUMS
+dsc_hash=$(sha256sum "$dsc" | cut -d' ' -f1)
+tar_hash=$(sha256sum "$tarball" | cut -d' ' -f1)
+printf '# tested-source-sha: %s\n%s  %s\n%s  %s\n' "$source_sha" "$dsc_hash" "$dsc" "$tar_hash" "$tarball" |
+  cmp - SHA256SUMS ||
+  fail 'The source artifact does not match the tested commit and both source digests.'
 cat SHA256SUMS
 # Stable bundle bytes let a retry compare against the existing asset without overwriting it.
 tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0644 \
@@ -51,6 +53,7 @@ cmp ../ubuntu-source.tar ../published/ubuntu-source.tar
 [[ $(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name) == "$tag" ]] || fail 'Another release is now latest.'
 {
   printf 'tag=%s\n' "$tag"
-  printf 'dsc=%s\n' "$(sha256sum "$dsc" | cut -d' ' -f1)"
-  printf 'tar=%s\n' "$(sha256sum "$tarball" | cut -d' ' -f1)"
+  printf 'source_sha=%s\n' "$source_sha"
+  printf 'dsc=%s\n' "$dsc_hash"
+  printf 'tar=%s\n' "$tar_hash"
 } >> "$GITHUB_OUTPUT"
