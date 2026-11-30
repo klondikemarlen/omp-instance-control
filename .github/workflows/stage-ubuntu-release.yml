@@ -1,0 +1,67 @@
+name: Stage Ubuntu Release
+
+on:
+  workflow_run:
+    workflows: [Prepare Ubuntu Release Sources]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ubuntu-release-staging
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'klondikemarlen/omp-instance-control' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'push' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+      dsc: ${{ steps.publish.outputs.dsc }}
+      tar: ${{ steps.publish.outputs.tar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the Verified Source Pair on Its Release Tag
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/publish-ubuntu-source.sh
+
+  staging:
+    needs: release
+    runs-on: ubuntu-24.04
+    environment: ubuntu-release-test
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trigger the Unpublished Package Import
+        env:
+          TOKEN: ${{ secrets.OBS_STAGING_RUNSERVICE }}
+        run: |
+          : "${TOKEN:?Configure the package-scoped staging token in ubuntu-release-test.}"
+          printf 'Authorization: Token %s\n' "$TOKEN" |
+            curl --proto '=https' --fail --silent --show-error --max-time 30 \
+              --header @- --request POST https://api.opensuse.org/trigger/runservice
+      - name: Verify the Imported Files and Ubuntu Build
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+          DSC: ${{ needs.release.outputs.dsc }}
+          TAR: ${{ needs.release.outputs.tar }}
+        run: python3 .github/scripts/verify-ubuntu-staging.py "$TAG" "$DSC" "$TAR"

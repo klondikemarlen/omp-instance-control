@@ -74,7 +74,7 @@ jobs:
           DSC_SHA256: ${{ inputs.dsc_sha256 }}
           TAR_SHA256: ${{ inputs.tar_sha256 }}
         run: |
-          ./bin/prepare-obs-source "$RUNNER_TEMP/release-source" "$RUNNER_TEMP/obs-source" \
+          python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/release-source" "$RUNNER_TEMP/obs-source" \
             "$SOURCE_TAG" "$OBS_SRCMD5" "$DSC_SHA256" "$TAR_SHA256"
 
       - name: Upload the Reviewed Source Inputs
