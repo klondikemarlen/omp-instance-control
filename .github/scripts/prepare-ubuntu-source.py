@@ -1,7 +1,3 @@
-#!/usr/bin/env bash
-
-exec python3 - "$@" <<'PYTHON'
-
 import argparse
 import hashlib
 import re
@@ -123,4 +119,3 @@ if __name__ == "__main__":
     parser.add_argument("tar_sha256", nargs="?", default="")
     args = parser.parse_args()
     prepare_sources(args.checkout, args.artifact, args.tag, args.obs_srcmd5, args.dsc_sha256, args.tar_sha256)
-PYTHON
