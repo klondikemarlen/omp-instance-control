@@ -342,7 +342,7 @@ git diff --check
 
 `make build` produces `dist/ompi` without cgo or runtime dependencies. The installed wrapper resolves its adapter relative to the real executable, not the working directory.
 
-Follow issue-named branches, linked PRs, complete self-review, focused QA, and merge commits. Publish only to the dedicated OBS project `home:klondikemarlen:omp-instance-control`, package `omp-instance-control`, repository `xUbuntu_26.04` (`x86_64`). The Launchpad PPA is retained for existing users, not for new uploads.
+Follow issue-named branches, linked PRs, complete self-review, focused QA, and merge commits. Use the [OBS project dashboard](https://build.opensuse.org/project/show/home:klondikemarlen:omp-instance-control) to manage `home:klondikemarlen:omp-instance-control` and view build results. Publish only to its `omp-instance-control` package, repository `xUbuntu_26.04` (`x86_64`). The Launchpad PPA is retained for existing users, not for new uploads.
 
 Development commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. From a clean, merged release checkout, run:
 
