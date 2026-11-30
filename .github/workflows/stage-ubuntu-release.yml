@@ -90,6 +90,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends osc
       - name: Submit the Exact Staged Source Pair
         env:
+          GH_TOKEN: ${{ github.token }}
           OBS_PRODUCTION_USER: ${{ vars.OBS_PRODUCTION_USER }}
           OBS_PRODUCTION_PASSWORD: ${{ secrets.OBS_PRODUCTION_PASSWORD }}
         run: .github/scripts/publish-ubuntu-production.sh "$TAG" "$DSC_SHA256" "$TAR_SHA256"
