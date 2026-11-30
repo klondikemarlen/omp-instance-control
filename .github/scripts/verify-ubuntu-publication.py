@@ -276,7 +276,7 @@ def expire(_signal, _frame):
     raise DeadlineExceeded
 
 
-def verify(version, expected, keyring):
+def verify(version, expected, keyring, revision, source_id):
     deb_name = f"{PACKAGE}_{version}_{APT_ARCH}.deb"
     checked_source = None
     last_reason = None
@@ -285,7 +285,8 @@ def verify(version, expected, keyring):
     try:
         while True:
             try:
-                revision, source_id = current_source()
+                if current_source() != (revision, source_id):
+                    raise Pending(f"Production does not currently expose submitted OBS revision {revision} ({source_id}).")
                 if source_id != checked_source:
                     verify_submitted_source(source_id, expected)
                     checked_source = source_id
@@ -331,7 +332,11 @@ def main():
     parser.add_argument("tag", metavar="TAG")
     parser.add_argument("dsc_sha256", metavar="DSC_SHA256")
     parser.add_argument("tar_sha256", metavar="TAR_SHA256")
+    parser.add_argument("revision")
+    parser.add_argument("srcmd5")
     args = parser.parse_args()
+    if not re.fullmatch(r"[1-9][0-9]*", args.revision) or not SRCMD5.fullmatch(args.srcmd5):
+        parser.error("expected the submitted OBS revision and srcmd5")
     if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.tag):
         parser.error("TAG must be a full vX.Y.Z release tag")
     if not all(SHA256.fullmatch(digest) for digest in (args.dsc_sha256, args.tar_sha256)):
@@ -345,7 +350,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="ompi-apt-verify-") as scratch:
             keyring = prepare_keyring(Path(scratch))
-            verify(version, expected, keyring)
+            verify(version, expected, keyring, args.revision, args.srcmd5)
     except (ET.ParseError, OSError, subprocess.SubprocessError, ValueError) as error:
         raise SystemExit(f"Could not verify production Ubuntu publication: {error}") from None
 
