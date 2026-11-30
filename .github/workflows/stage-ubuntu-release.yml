@@ -65,3 +65,34 @@ jobs:
           DSC: ${{ needs.release.outputs.dsc }}
           TAR: ${{ needs.release.outputs.tar }}
         run: python3 .github/scripts/verify-ubuntu-staging.py "$TAG" "$DSC" "$TAR"
+
+  production:
+    needs: [release, staging]
+    # A new tag authorizes publication. A manual staging replay does not.
+    if: github.event.workflow_run.event == 'push'
+    environment: ubuntu-release-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      DSC_SHA256: ${{ needs.release.outputs.dsc }}
+      TAR_SHA256: ${{ needs.release.outputs.tar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the Build Service Client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends osc
+      - name: Submit the Exact Staged Source Pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OBS_PRODUCTION_USER: ${{ vars.OBS_PRODUCTION_USER }}
+          OBS_PRODUCTION_PASSWORD: ${{ secrets.OBS_PRODUCTION_PASSWORD }}
+        run: .github/scripts/publish-ubuntu-production.sh "$TAG" "$DSC_SHA256" "$TAR_SHA256"
+      - name: Verify the Signed Production Package
+        run: .github/scripts/verify-ubuntu-publication.sh "$TAG" "$DSC_SHA256" "$TAR_SHA256"
