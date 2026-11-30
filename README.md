@@ -14,7 +14,7 @@ The `ompi` executable is statically linked and does not require Node.js. OMP loa
 
 ## Installation
 
-For Ubuntu 26.04 (Resolute) on amd64, use the dedicated [Open Build Service (OBS) package](https://build.opensuse.org/package/show/home:klondikemarlen:omp-instance-control/omp-instance-control). Once that archive lists the package, download [omp-instance-control.sources](omp-instance-control.sources) from this repository. The file contains the archive’s public signing key, scoped to this APT source; no separate key download or global trust change is needed. From the download directory:
+For Ubuntu 26.04 (Resolute) on amd64, use the dedicated [Open Build Service (OBS) archive](https://build.opensuse.org/project/show/home:klondikemarlen:omp-instance-control). Once the archive publishes the Ubuntu 26.04 amd64 package, download the raw [omp-instance-control.sources](omp-instance-control.sources) file from this repository. It contains the archive's public signing key, scoped to this APT source; no separate key download or global trust change is needed. From the download directory:
 
 ```bash
 sudo install -m 0644 omp-instance-control.sources /etc/apt/sources.list.d/omp-instance-control.sources
