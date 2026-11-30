@@ -62,7 +62,9 @@ jobs:
           package-manager-cache: false
 
       - name: Test the Tagged Checkout
-        run: npm test
+        run: |
+          umask 022
+          npm test
 
       - name: Prepare and Verify the Debian Source Pair
         run: python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/obs-source" "$SOURCE_TAG"

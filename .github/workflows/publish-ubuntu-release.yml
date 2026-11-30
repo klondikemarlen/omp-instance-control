@@ -62,10 +62,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends osc
       - name: Submit the Exact Tested Source Pair
+        id: submit
         env:
           GH_TOKEN: ${{ github.token }}
           OBS_PRODUCTION_USER: ${{ vars.OBS_PRODUCTION_USER }}
           OBS_TESTED_RELEASE_PASSWORD: ${{ secrets.OBS_TESTED_RELEASE_PASSWORD }}
         run: .github/scripts/publish-ubuntu-production.sh "$TAG" "$SOURCE_SHA" "$DSC_SHA256" "$TAR_SHA256"
       - name: Verify the Signed Production Package
-        run: .github/scripts/verify-ubuntu-publication.sh "$TAG" "$DSC_SHA256" "$TAR_SHA256"
+        env:
+          REVISION: ${{ steps.submit.outputs.revision }}
+          SRCMD5: ${{ steps.submit.outputs.srcmd5 }}
+        run: python3 .github/scripts/verify-ubuntu-publication.py "$TAG" "$DSC_SHA256" "$TAR_SHA256" "$REVISION" "$SRCMD5"
