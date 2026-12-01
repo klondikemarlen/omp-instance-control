@@ -7,18 +7,15 @@ export function registerPeerMessageRenderer(pi) {
     const body = message.content.startsWith(PEER_ENVELOPE)
       ? message.content.slice(PEER_ENVELOPE.length)
       : message.content
-    const safeBody = body.replace(
-      // eslint-disable-next-line no-control-regex -- Display control bytes literally, preserving line breaks and tabs.
+    const safeBody = body.replaceAll("\t", "   ").replace(
+      // eslint-disable-next-line no-control-regex -- Display control bytes literally, preserving line breaks.
       /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
       (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
     )
     const delivery = message.details?.delivery
-    const label =
-      delivery === "steer"
-        ? "Peer · steering"
-        : delivery === "followUp"
-          ? "Peer · follow-up"
-          : "Peer"
+    let label = "Peer"
+    if (delivery === "steer") label = "Peer · steering"
+    else if (delivery === "followUp") label = "Peer · follow-up"
     const heading = theme.fg("customMessageLabel", label)
 
     return {
