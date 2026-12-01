@@ -7,28 +7,28 @@ export function registerPeerMessageRenderer(pi) {
     const body = message.content.startsWith(PEER_ENVELOPE)
       ? message.content.slice(PEER_ENVELOPE.length)
       : message.content
-    const safeBody = body.replace(
-      // eslint-disable-next-line no-control-regex -- Display control bytes literally, preserving line breaks and tabs.
+    const safeBody = body.replaceAll("\t", "   ").replace(
+      // eslint-disable-next-line no-control-regex -- Display control bytes literally, preserving line breaks.
       /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
       (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
     )
-    const heading = new pi.pi.Text(theme.fg("customMessageLabel", "Peer context · not user"), 0, 0)
-    const content = new pi.pi.Text(safeBody, 0, 0)
-    const more = new pi.pi.Text(theme.fg("dim", "… expand to read more"), 0, 0)
+    const delivery = message.details?.delivery
+    let label = "Peer"
+    if (delivery === "steer") label = "Peer · steering"
+    else if (delivery === "followUp") label = "Peer · follow-up"
+    const heading = theme.fg("customMessageLabel", label)
 
     return {
       render(width) {
-        const lines = content.render(width)
-        return [
-          ...heading.render(width),
-          ...(expanded ? lines : lines.slice(0, 2)),
-          ...(!expanded && lines.length > 2 ? more.render(width) : []),
-        ]
-      },
-      invalidate() {
-        heading.invalidate()
-        content.invalidate()
-        more.invalidate()
+        const lines = globalThis.Bun.wrapAnsi(safeBody, width, { hard: true, trim: false }).split(
+          "\n"
+        )
+        if (expanded || lines.length <= 2) {
+          return [heading, ...lines]
+        }
+
+        const more = theme.fg("dim", "…")
+        return [heading, lines[0], lines[1], more]
       },
     }
   })
