@@ -171,17 +171,17 @@ Unset `OMPI_USAGE` for future commands and start fresh terminals without it to s
 
 ### Sending Peer Messages
 
+**Have a status-line ID?** A managed terminal displays `instance 45049eda`, for example. From the same profile, use the eight characters directly: `ompi control send 45049eda 'Please review the migration.'` No title lookup is required. If the prefix matches several instances, nothing is sent; use a longer ID from `ompi control list --json`. After a restart, use the replacement terminal’s new ID.
+
 **Known peer in the same folder:** On OMP 19, if both interactive sessions have [`task.crossInstance`](https://github.com/can1357/oh-my-pi/blob/v19.0.1/packages/coding-agent/src/task/settings.ts#L508-L519) enabled, an agent can read `agent://peers` and write a message to `agent://<pid>` for the intended main agent. The roster shows PIDs and status, not session titles. This setting is off by default: opting in also lets participating peers read subagent outputs and send messages that can wake agents.
 
 Run `ompi control list` (or `/ompi list`) to see each online peer's working directory and current OMP session title. If [omp-retitle](https://github.com/klondikemarlen/omp-retitle) is installed, its automatic titles appear here; a manual `/rename` works too. No registration step is needed.
 
-To narrow the list, filter the JSON output. For example, set `project` to the peer's absolute working directory and `topic` to a substring of its title:
+Use the native command’s `--query` option to filter or reshape those same `--json` rows with [JMESPath](https://jmespath.org/). It prints the result as JSON; no `jq`, pipe, or separate `--json` flag is needed. For example, list online peers by ID and title:
 
 ```bash
-ompi control list --json | jq -c --arg project "$project" --arg topic "$topic" '
-  .[] | select(.status == "online" and .data.canSend and .data.cwd == $project)
-  | select((.data.sessionTitle // "") | contains($topic))
-  | {id: .record.instanceId, title: .data.sessionTitle}'
+ompi control list --query "[?status=='online'].{id:record.instanceId, title:data.sessionTitle}"
+ompi control list --query "[?starts_with(record.instanceId, '45049eda')].{id:record.instanceId, project:record.cwd, title:data.sessionTitle}"
 ```
 
 Titles can change, be missing, or match several peers. Inspect the matches; if the recipient is unclear, don't send. Use its current full launch ID or unique hexadecimal prefix, never its title:

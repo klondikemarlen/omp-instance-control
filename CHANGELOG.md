@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1.0 - 2026-12-01
+
+- `ompi control list --query EXPRESSION` filters and projects peer discovery with built-in JMESPath. The result is JSON, including when it is a single value.
+
 ## 4.0.0 - 2026-12-01
 
 - Removed `ompi control work` and `/ompi work`. To reach a peer, look up its live project and title with `list` (`--json` for filtering), then `send` to its instance ID. Existing work claims are left on disk but are no longer read, including during PR resume.
