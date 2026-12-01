@@ -1,3 +1,9 @@
+omp-instance-control (4.0.0) resolute; urgency=medium
+
+  * Retire work claims. Use live titles in list and send by instance ID.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Tue, 01 Dec 2026 10:08:46 -0700
+
 omp-instance-control (3.2.2) resolute; urgency=medium
 
   * Keep nested OMP advisors from reporting a launcher identity error.

@@ -167,42 +167,24 @@ ompi control usage --json    # Read again at the monthly review.
 
 Counts accumulate by feature and surface (native CLI or slash command) in the invoking profile’s effective agent directory under `instance-control/usage-v1/`. Compare two local reports for a period; there is no dated event history. Counts measure attempts, not successes or distinct people. Completion, internal checks and help are not feature use. Run scripts and QA with `OMPI_USAGE=0` if they inherit your shell environment. Collection stores no arguments, message text, identifiers, or project paths and sends nothing over the network. The [monthly review](https://github.com/klondikemarlen/omp-instance-control/issues/105) does not read your counters.
 
-Unset `OMPI_USAGE` for future commands and start fresh terminals without it to stop collection. Previously opted-in processes retain their environment. To erase counts, remove only that scope’s `usage-v1` directory after stopping collection; leave sibling recovery and work state alone.
-
-### Finding Who Owns an Issue or Pull Request
-
-In the managed terminal doing the work, register the GitHub issue or pull request and a short description:
-
-```text
-/ompi work set --branch issue-93/session-work https://github.com/klondikemarlen/omp-instance-control/issues/93 Implement ownership lookup
-```
-
-`set` replaces this conversation's previous claim. Repeat it to refresh the timestamp, or use `/ompi work clear` when you hand off the task. The working directory comes from the live terminal; the branch and summary are your assertions, not inferred Git state. Omit `--branch` if it is not relevant. Use public or local-safe descriptions: don't include credentials, prompts, or private review text.
-
-From another project, look up the qualified URL rather than guessing from a title or issue number:
-
-```bash
-ompi control work list
-ompi control work find --json https://github.com/klondikemarlen/omp-instance-control/issues/93
-```
-
-`find --json` returns an array, not a single recipient. Check `availability`, `stale`, `conflict`, and `updatedAt` before choosing an ID from `instanceIds`. A claim is stale after 24 hours. An empty array means no conversation registered that URL in this scope, not that nobody is working on it. If ownership is unclear, don't send. Lookup never sends a message.
-
-The native CLI can also set or clear a claim for an explicitly selected live ID: `ompi control work set ID URL 'Summary with spaces'` or `ompi control work clear ID`. The slash forms mutate only the invoking managed session. Both command surfaces require the work-capable native `ompi` executable.
+Unset `OMPI_USAGE` for future commands and start fresh terminals without it to stop collection. Previously opted-in processes retain their environment. To erase counts, remove only that scope’s `usage-v1` directory after stopping collection; leave sibling state and saved baselines alone.
 
 ### Sending Peer Messages
 
 **Known peer in the same folder:** On OMP 19, if both interactive sessions have [`task.crossInstance`](https://github.com/can1357/oh-my-pi/blob/v19.0.1/packages/coding-agent/src/task/settings.ts#L508-L519) enabled, an agent can read `agent://peers` and write a message to `agent://<pid>` for the intended main agent. The roster shows PIDs and status, not session titles. This setting is off by default: opting in also lets participating peers read subagent outputs and send messages that can wake agents.
 
-**Peer in another project, or several sessions in one folder:** Use `ompi control list` (or `/ompi list`) to compare working directories and live session titles. Address the chosen session by launch ID, not PID or title. Give your own conversation a useful title with OMP's `/rename`, for example `/rename Review CSV exports`. Re-list after a rename or restart. Titles can be absent, duplicated, or out of date with the work; if the intended recipient is still unclear, do not send.
+Run `ompi control list` (or `/ompi list`) to see each online peer's working directory and current OMP session title. If [omp-retitle](https://github.com/klondikemarlen/omp-retitle) is installed, its automatic titles appear here; a manual `/rename` works too. No registration step is needed.
 
-For a compact project directory, list online peers with their full launch IDs, working directories, and titles:
+To narrow the list, filter the JSON output. For example, set `project` to the peer's absolute working directory and `topic` to a substring of its title:
 
 ```bash
-ompi control list --json | jq -c '.[] | select(.status == "online") | [.record.instanceId, .data.cwd, .data.sessionTitle]'
+ompi control list --json | jq -c --arg project "$project" --arg topic "$topic" '
+  .[] | select(.status == "online" and .data.canSend and .data.cwd == $project)
+  | select((.data.sessionTitle // "") | contains($topic))
+  | {id: .record.instanceId, title: .data.sessionTitle}'
 ```
 
-Send to the selected instance's current full ID or unique hexadecimal prefix, never its title:
+Titles can change, be missing, or match several peers. Inspect the matches; if the recipient is unclear, don't send. Use its current full launch ID or unique hexadecimal prefix, never its title:
 
 ```bash
 ompi control send ID 'Please investigate the API failure in your project.'

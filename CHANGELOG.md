@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.0 - 2026-12-01
+
+- Removed `ompi control work` and `/ompi work`. To reach a peer, look up its live project and title with `list` (`--json` for filtering), then `send` to its instance ID. Existing work claims are left on disk but are no longer read, including during PR resume.
+
 ## 3.2.2 - 2026-11-30
 
 - Advisors started inside a managed OMP terminal no longer report a launcher identity error. The parent terminal keeps control of its session.
