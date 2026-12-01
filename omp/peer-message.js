@@ -12,23 +12,22 @@ export function registerPeerMessageRenderer(pi) {
       /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
       (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
     )
-    const heading = new pi.pi.Text(theme.fg("customMessageLabel", "Peer context · not user"), 0, 0)
-    const content = new pi.pi.Text(safeBody, 0, 0)
-    const more = new pi.pi.Text(theme.fg("dim", "… expand to read more"), 0, 0)
+    const delivery = message.details?.delivery
+    const label =
+      delivery === "steer"
+        ? "Peer · steering"
+        : delivery === "followUp"
+          ? "Peer · follow-up"
+          : "Peer"
+    const heading = theme.fg("customMessageLabel", label)
 
     return {
       render(width) {
-        const lines = content.render(width)
-        return [
-          ...heading.render(width),
-          ...(expanded ? lines : lines.slice(0, 2)),
-          ...(!expanded && lines.length > 2 ? more.render(width) : []),
-        ]
-      },
-      invalidate() {
-        heading.invalidate()
-        content.invalidate()
-        more.invalidate()
+        const lines = globalThis.Bun.wrapAnsi(safeBody, width, { hard: true, trim: false }).split(
+          "\n"
+        )
+        if (expanded || lines.length <= 2) return [heading, ...lines]
+        return [heading, lines[0], lines[1], theme.fg("dim", "…")]
       },
     }
   })
