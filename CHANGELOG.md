@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.2.0 - 2026-12-01
+
+- Restart progress groups instances by working directory.
+- Peer messages show a compact preview. Press Ctrl+O to expand or collapse them.
+
 ## 4.1.0 - 2026-12-01
 
 - `ompi control list --query EXPRESSION` filters and projects peer discovery with built-in JMESPath. The result is JSON, including when it is a single value.
