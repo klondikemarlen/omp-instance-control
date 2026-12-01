@@ -46,12 +46,25 @@ func TestVisibleRestartRowsPutsPendingTargetsFirstWhenLimited(t *testing.T) {
 		{text: "second-pending", status: "restarting"},
 	}
 
-	visible, hidden := appendVisibleRestartRows(nil, rows, 2)
+	visible, hidden := appendVisibleRestartRows(nil, rows, 2, 2)
 	if len(visible) != 2 || hidden != 2 {
 		t.Fatalf("visible rows = %d, hidden = %d; want 2 visible and 2 hidden", len(visible), hidden)
 	}
 	if !strings.Contains(visible[0].text, "first-pending") || !strings.Contains(visible[1].text, "second-pending") {
 		t.Fatalf("visible target order = [%q, %q]; want pending targets first", visible[0].text, visible[1].text)
+	}
+}
+
+func TestClippedRestartRowsKeepDirectoryOrder(t *testing.T) {
+	rows := []progressLine{
+		{cwd: "/a", text: "first", status: "restarted"},
+		{cwd: "/a", text: "second", status: "waiting"},
+		{cwd: "/b", text: "third", status: "restarted"},
+		{cwd: "/b", text: "fourth", status: "waiting"},
+	}
+	visible, hidden := appendVisibleRestartRows(nil, rows, 3, 2)
+	if hidden != 1 || len(visible) != 3 || visible[0] != rows[0] || visible[1] != rows[1] || visible[2] != rows[3] {
+		t.Fatalf("clipped frame = %v, %d hidden; want first, second, fourth", visible, hidden)
 	}
 }
 

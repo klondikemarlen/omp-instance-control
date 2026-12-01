@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.1 - 2026-12-01
+
+- Short terminals reserve space for pending restarts without splitting directory groups.
+
 ## 4.2.0 - 2026-12-01
 
 - Restart progress groups instances by working directory.
