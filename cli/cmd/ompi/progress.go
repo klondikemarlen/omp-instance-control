@@ -331,7 +331,7 @@ func (renderer *restartRenderer) terminalFrame(terminalRows int) []progressLine 
 	lines := renderer.frame[:0]
 	lines = append(lines, progressLine{text: header})
 	var hidden int
-	lines, hidden = appendVisibleRestartRows(lines, renderer.rowLines, maximumTargets)
+	lines, hidden = appendVisibleRestartRows(lines, renderer.rowLines, maximumTargets, counts.pending)
 	if hidden > 0 {
 		lines[0].text += fmt.Sprintf(" | %d hidden", hidden)
 	}
@@ -504,35 +504,27 @@ func countRestartRows(rows []cli.Row) restartRowCounts {
 	return counts
 }
 
-func appendVisibleRestartRows(lines []progressLine, rows []progressLine, maximum int) ([]progressLine, int) {
+func appendVisibleRestartRows(lines []progressLine, rows []progressLine, maximum, pending int) ([]progressLine, int) {
 	if len(rows) <= maximum {
-		for _, row := range rows {
-			lines = append(lines, row)
-		}
-		return lines, 0
+		return append(lines, rows...), 0
 	}
 
-	visibleCount := 0
+	otherSlots := max(0, maximum-pending)
+	remaining := maximum
 	for _, row := range rows {
-		if visibleCount == maximum {
+		if remaining == 0 {
 			break
 		}
-		if isPendingRestartStatus(row.status) {
-			lines = append(lines, row)
-			visibleCount++
-		}
-	}
-	for _, row := range rows {
-		if visibleCount == maximum {
-			break
-		}
-		if isPendingRestartStatus(row.status) {
-			continue
+		if !isPendingRestartStatus(row.status) {
+			if otherSlots == 0 {
+				continue
+			}
+			otherSlots--
 		}
 		lines = append(lines, row)
-		visibleCount++
+		remaining--
 	}
-	return lines, len(rows) - visibleCount
+	return lines, len(rows) - maximum
 }
 
 func isPendingRestartStatus(status string) bool {
