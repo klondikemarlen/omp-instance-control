@@ -26,7 +26,7 @@ SOURCE = f"{API}/source/{PROJECT}/{PACKAGE}"
 BUILD = f"{API}/build/{PROJECT}/{REPOSITORY}/{OBS_ARCH}/{PACKAGE}"
 RESULT = f"{API}/build/{PROJECT}/_result?package={PACKAGE}&repository={REPOSITORY}&arch={OBS_ARCH}"
 ARCHIVE = f"https://download.opensuse.org/repositories/home:/klondikemarlen:/{PACKAGE}/{REPOSITORY}/"
-SOURCE_FILE = Path(__file__).resolve().parents[2] / f"{PACKAGE}.sources"
+SOURCE_FILE = Path(__file__).resolve().parents[1] / f"{PACKAGE}.sources"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SRCMD5 = re.compile(r"[0-9a-f]{32}")
 WAIT_SECONDS = 12 * 60
@@ -329,7 +329,7 @@ def verify(version, expected, keyring, revision, source_id):
 
 def main():
     parser = argparse.ArgumentParser(description="Verify the exact signed Ubuntu package published by production OBS.")
-    parser.add_argument("tag", metavar="TAG")
+    parser.add_argument("version")
     parser.add_argument("dsc_sha256", metavar="DSC_SHA256")
     parser.add_argument("tar_sha256", metavar="TAR_SHA256")
     parser.add_argument("revision")
@@ -337,20 +337,19 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[1-9][0-9]*", args.revision) or not SRCMD5.fullmatch(args.srcmd5):
         parser.error("expected the submitted OBS revision and srcmd5")
-    if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.tag):
-        parser.error("TAG must be a full vX.Y.Z release tag")
+    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version):
+        parser.error("expected a stable X.Y.Z Debian version")
     if not all(SHA256.fullmatch(digest) for digest in (args.dsc_sha256, args.tar_sha256)):
         parser.error("both SHA-256 hashes must be 64 lowercase hexadecimal digits")
 
-    version = args.tag[1:]
     expected = {
-        f"{PACKAGE}_{version}.dsc": args.dsc_sha256,
-        f"{PACKAGE}_{version}.tar.xz": args.tar_sha256,
+        f"{PACKAGE}_{args.version}.dsc": args.dsc_sha256,
+        f"{PACKAGE}_{args.version}.tar.xz": args.tar_sha256,
     }
     try:
         with tempfile.TemporaryDirectory(prefix="ompi-apt-verify-") as scratch:
             keyring = prepare_keyring(Path(scratch))
-            verify(version, expected, keyring, args.revision, args.srcmd5)
+            verify(args.version, expected, keyring, args.revision, args.srcmd5)
     except (ET.ParseError, OSError, subprocess.SubprocessError, ValueError) as error:
         raise SystemExit(f"Could not verify production Ubuntu publication: {error}") from None
 

@@ -346,13 +346,11 @@ Follow issue-named branches, linked PRs, complete self-review, focused QA, and m
 
 ### Publish an Ubuntu Release
 
-1. Merge and review the version bump on `main`. Tag that exact merge commit with `vX.Y.Z`, matching `debian/changelog`. Pushing the new stable tag authorizes production publication; there is no second approval or staging build. Never move a published tag or reuse a version for changed sources.
-2. **Test and Prepare Ubuntu Release Sources** runs `npm test` on the exact tagged checkout. Only after the Go and Node tests pass does it prepare the Debian `.dsc` and native source tarball.
-3. **Publish Ubuntu Release** verifies the source provenance, attaches the pair as `ubuntu-source.tar` to that tag’s GitHub Release, and submits the same source bytes directly to production OBS. The workflow checks the submitted source revision, the matching OBS build, and the exact binary in the signed APT archive. A GitHub Release or successful OBS build alone does not mean the package is available through APT.
+1. Merge the reviewed change into `main`. For a new APT release, the merged commit must carry a new package version in `debian/changelog`.
+2. Wait for **Test and Prepare Ubuntu Release Sources** to pass for that commit. CI runs Go and Node tests and saves the Debian source pair and its checksum manifest as a GitHub Actions artifact. No Git tag or GitHub Release is required.
+3. From a current checkout on your workstation, run `./bin/publish <commit>` with the full tested commit SHA. This is the production approval. The command uses `gh` to retrieve that commit’s successful run artifact and your existing `osc` login for `https://api.opensuse.org` to submit the verified files. GitHub does not need OBS credentials.
 
-See [Ubuntu Release: From Tag to APT](_Design/Ubuntu-Release.md) for the flow and what each check proves. If publication fails, retry the failed job on its original run rather than moving the tag, rebuilding an already published version, or manually dispatching a release.
-
-Before the first release, configure the `ubuntu-release-production` GitHub environment for the `main` deployment branch only, with no required reviewer. Set `OBS_PRODUCTION_USER` as an environment variable and `OBS_TESTED_RELEASE_PASSWORD` as an environment secret for a dedicated OBS account with write access only to the canonical package. Leave the former `OBS_PRODUCTION_PASSWORD` secret unset so historical workflows cannot publish on replay. Never use a personal account. Keep the workflow as the sole production writer; pause releases and wait for in-flight runs to finish before an emergency manual upload.
+Run only one publisher at a time. If interrupted, rerun the command for the same commit; identical OBS sources do not require a second upload. If the artifact has expired, rerun CI for the same commit and wait for success. Do not substitute local builds. See the [release diagram](_Design/Ubuntu-Release.md).
 
 For local packaging diagnosis only, use `./bin/dev package source` or `./bin/dev package binary`. These commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. The wrapper writes to ignored `build/debian/` and refuses to overwrite existing artifacts. Local builds are not release artifacts.
 

@@ -2,49 +2,21 @@ name: Test and Prepare Ubuntu Release Sources
 
 on:
   push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   prepare:
-    if: >-
-      github.repository == 'klondikemarlen/omp-instance-control' &&
-      github.event_name == 'push' && github.event.created && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      SOURCE_TAG: ${{ github.ref_name }}
     steps:
-      - name: Check Out the Tag Push Commit
+      - name: Check Out the Main Push Commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
-
-      - name: Verify the Current Tag and Mainline Commit
-        shell: bash
-        run: |
-          if [[ ! $SOURCE_TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo 'Provide the full version tag as vX.Y.Z.' >&2
-            exit 1
-          fi
-
-          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main \
-            "refs/tags/$SOURCE_TAG:refs/release-input/tag"
-          source_sha=$(git rev-parse --verify 'refs/release-input/tag^{commit}')
-          if [[ $source_sha != "$(git rev-parse HEAD)" ]]; then
-            echo 'The release tag no longer resolves to the triggering commit.' >&2
-            exit 1
-          fi
-
-          if ! git rev-list --first-parent refs/remotes/origin/main | grep -Fx "$source_sha" >/dev/null; then
-            echo 'The release tag does not resolve to a mainline commit on origin/main.' >&2
-            exit 1
-          fi
 
       - name: Install Test and Debian Source Tools
         run: |
@@ -61,18 +33,18 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Test the Tagged Checkout
+      - name: Test the Main Commit
         run: |
           umask 022
           npm test
 
       - name: Prepare and Verify the Debian Source Pair
-        run: python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/obs-source" "$SOURCE_TAG"
+        run: python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/obs-source"
 
       - name: Upload the Tested Source Inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tested-ubuntu-source-${{ env.SOURCE_TAG }}-${{ github.run_attempt }}
+          name: tested-ubuntu-source-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/obs-source/
           if-no-files-found: error
           retention-days: 7

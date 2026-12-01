@@ -14,7 +14,7 @@ def sha256(file):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def prepare_sources(artifact, tag):
+def prepare_sources(artifact):
     source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     changelog = subprocess.check_output(["dpkg-parsechangelog"], text=True)
     fields = dict(
@@ -24,8 +24,6 @@ def prepare_sources(artifact, tag):
         raise SystemExit(f"Expected a Debian changelog for {PACKAGE}.")
 
     version = fields["Version"]
-    if tag != f"v{version}":
-        raise SystemExit(f"Release tag {tag} does not match Debian changelog version {version}.")
 
     dsc = artifact / f"{PACKAGE}_{version}.dsc"
     tarball = artifact / f"{PACKAGE}_{version}.tar.xz"
@@ -46,6 +44,5 @@ def prepare_sources(artifact, tag):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Prepare the immutable Debian source inputs for OBS.")
     parser.add_argument("artifact", type=Path, help="New directory for the source pair and SHA256SUMS")
-    parser.add_argument("tag", help="Verified vX.Y.Z release tag")
     args = parser.parse_args()
-    prepare_sources(args.artifact, args.tag)
+    prepare_sources(args.artifact)
