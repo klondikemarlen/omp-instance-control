@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import http from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -13,6 +13,94 @@ import { createEventBus, createExtensionApi, createSdk } from "./lifecycle-fixtu
 import { createRestartDirectoryFixture, observationFile } from "./restart-directory-fixture.js"
 
 import instanceControl from "../../omp/index.js"
+
+test("inherited launcher data stays untouched in print mode while invalid direct launches are rejected", async (t) => {
+  const launchDirectory = await mkdtemp(path.join(tmpdir(), "ic-inherited-launch-"))
+  t.after(() => rm(launchDirectory, { recursive: true, force: true }))
+
+  const token = "1".repeat(32)
+  const environment = {
+    OMP_INSTANCE_CONTROL_LAUNCH_DIR: launchDirectory,
+    OMP_INSTANCE_CONTROL_LAUNCH_TOKEN: token,
+  }
+  for (const [key, value] of Object.entries(environment)) {
+    const previous = process.env[key]
+    process.env[key] = value
+    t.after(() => {
+      if (previous === undefined) delete process.env[key]
+      else process.env[key] = previous
+    })
+  }
+
+  const launchPath = path.join(launchDirectory, "launch.json")
+  const handoffPath = path.join(launchDirectory, "handoff.json")
+  const handoff = {
+    token,
+  }
+  await writePrivateJson(handoffPath, handoff)
+  const launch = {
+    version: 1,
+    token,
+    pid: process.ppid,
+    scope: getScope({ cwd: launchDirectory }),
+    extensionPath: fileURLToPath(new URL("../../omp/index.js", import.meta.url)),
+    builtinFlags: [],
+  }
+  const invalidIdentity = {
+    code: "INVALID_LAUNCHER",
+    message: "Launcher identity does not match this OMP process.",
+  }
+  await writePrivateJson(launchPath, {
+    ...launch,
+    pid: process.pid,
+  })
+
+  await t.test("nested print advisor leaves the parent launch untouched", async () => {
+    const handlers = new Map()
+    const extension = createExtensionApi(createEventBus(), handlers)
+    const ctx = {
+      agent: { kind: "main" },
+      mode: "print",
+    }
+
+    await instanceControl(extension.api)
+    await handlers.get("session_start")({}, ctx)
+    await handlers.get("session_shutdown")?.({}, ctx)
+
+    assert.deepEqual(JSON.parse(await readFile(handoffPath, "utf8")), handoff)
+    assert.deepEqual((await readdir(launchDirectory)).sort(), ["handoff.json", "launch.json"])
+  })
+
+  await t.test("main terminal with the same parent mismatch reports invalid identity", async () => {
+    const handlers = new Map()
+    const extension = createExtensionApi(createEventBus(), handlers)
+    const ctx = {
+      agent: { kind: "main" },
+      mode: "tui",
+    }
+
+    await instanceControl(extension.api)
+
+    await assert.rejects(async () => handlers.get("session_start")({}, ctx), invalidIdentity)
+    assert.deepEqual(JSON.parse(await readFile(handoffPath, "utf8")), handoff)
+    assert.deepEqual((await readdir(launchDirectory)).sort(), ["handoff.json", "launch.json"])
+  })
+
+  await t.test("invalid protocol version and token still reject at adapter load", async () => {
+    const extension = createExtensionApi(createEventBus(), new Map())
+    await writePrivateJson(launchPath, {
+      ...launch,
+      version: 2,
+    })
+    await assert.rejects(instanceControl(extension.api), invalidIdentity)
+
+    await writePrivateJson(launchPath, {
+      ...launch,
+      token: "2".repeat(32),
+    })
+    await assert.rejects(instanceControl(extension.api), invalidIdentity)
+  })
+})
 
 test("when agent-end arrives during shutdown, removed endpoint records stay removed", async () => {
   // Arrange

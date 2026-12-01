@@ -7,6 +7,14 @@ import { normalizePRResumeURL } from "../linux/pr-resume.js"
 import { ensurePrivateDirectory, readPrivateJson, writePrivateJson } from "../linux/transport.js"
 import { ProtocolError, PROTOCOL_VERSION, validateInstanceId } from "../protocol/index.js"
 
+const LAUNCHER_IDENTITY_ERROR = "Launcher identity does not match this OMP process."
+
+export class LauncherParentMismatch extends ProtocolError {
+  constructor() {
+    super("INVALID_LAUNCHER", LAUNCHER_IDENTITY_ERROR)
+  }
+}
+
 export async function readLauncherContext(env = process.env) {
   const directory = env.OMP_INSTANCE_CONTROL_LAUNCH_DIR
   const token = env.OMP_INSTANCE_CONTROL_LAUNCH_TOKEN
@@ -14,15 +22,11 @@ export async function readLauncherContext(env = process.env) {
   validateInstanceId(token)
   await ensurePrivateDirectory(directory)
   const launch = await readPrivateJson(path.join(directory, "launch.json"))
-  if (
-    launch.version !== PROTOCOL_VERSION ||
-    launch.token !== token ||
-    launch.pid !== process.ppid
-  ) {
-    throw new ProtocolError(
-      "INVALID_LAUNCHER",
-      "Launcher identity does not match this OMP process."
-    )
+  if (launch.version !== PROTOCOL_VERSION || launch.token !== token) {
+    throw new ProtocolError("INVALID_LAUNCHER", LAUNCHER_IDENTITY_ERROR)
+  }
+  if (launch.pid !== process.ppid) {
+    throw new LauncherParentMismatch()
   }
   if (!launch.scope || !/^[a-f0-9]{16}$/.test(launch.scope.id)) {
     throw new ProtocolError("INVALID_LAUNCHER", "Launcher configuration scope is invalid.")

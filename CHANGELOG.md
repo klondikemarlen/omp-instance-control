@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.2 - 2026-11-30
+
+- Advisors started inside a managed OMP terminal no longer report a launcher identity error. The parent terminal keeps control of its session.
+
 ## 3.2.1 - 2026-11-30
 
 - A client that disconnects without reading a status reply no longer interrupts the managed terminal with a connection-reset error. The terminal remains available for subsequent requests.

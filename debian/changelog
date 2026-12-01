@@ -1,3 +1,9 @@
+omp-instance-control (3.2.2) resolute; urgency=medium
+
+  * Keep nested OMP advisors from reporting a launcher identity error.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 30 Nov 2026 17:44:37 -0700
+
 omp-instance-control (3.2.1) resolute; urgency=medium
 
   * Keep clients that disconnect during a status read from interrupting the

@@ -16,6 +16,7 @@ import { captureRestoreSnapshot } from "../linux/restore.js"
 import { createTransport, readSendContextMetadata } from "../linux/transport.js"
 import { getScope, ProtocolError, PROTOCOL_VERSION } from "../protocol/index.js"
 import {
+  LauncherParentMismatch,
   readLauncherContext,
   recordLaunchRegistration,
   writeRestartHandoff,
@@ -161,7 +162,19 @@ function isOriginContext(state, ctx, origin = state.origin) {
 }
 
 export default async function instanceControl(pi) {
-  const launch = await readLauncherContext()
+  let launch
+  try {
+    launch = await readLauncherContext()
+  } catch (error) {
+    if (!(error instanceof LauncherParentMismatch)) throw error
+
+    // A print run can inherit launcher credentials, but ompi never manages print mode.
+    // Only the host's lifecycle context has the actual mode.
+    pi.on("session_start", (_event, ctx) => {
+      if (ctx.mode !== "print") throw error
+    })
+    return
+  }
   if (
     launch &&
     (await realpath(launch.extensionPath)) !== (await realpath(fileURLToPath(import.meta.url)))
