@@ -350,7 +350,7 @@ Follow issue-named branches, linked PRs, complete self-review, focused QA, and m
 2. Wait for **Test and Prepare Ubuntu Release Sources** to pass for that commit. CI runs Go and Node tests and saves the Debian source pair and its checksum manifest as a GitHub Actions artifact. No Git tag or GitHub Release is required.
 3. From a current checkout on your workstation, run `./bin/publish <commit>` with the full tested commit SHA. This is the production approval. The command uses `gh` to retrieve that commit’s successful run artifact and your existing `osc` login for `https://api.opensuse.org` to submit the verified files. GitHub does not need OBS credentials.
 
-Run only one publisher at a time. If interrupted, rerun the command for the same commit; identical OBS sources do not require a second upload. If the seven-day artifact has expired, rerun CI for the same commit and wait for success. Do not substitute local builds. See the [release diagram](_Design/Ubuntu-Release.md).
+Run only one publisher at a time. If interrupted, rerun the command for the same commit; identical OBS sources do not require a second upload. If the artifact has expired, rerun CI for the same commit and wait for success. Do not substitute local builds. See the [release diagram](_Design/Ubuntu-Release.md).
 
 For local packaging diagnosis only, use `./bin/dev package source` or `./bin/dev package binary`. These commands require Ruby and the `marlens-skills-rules-and-tools` OMP plugin installed under `~/.omp/plugins/`. The wrapper writes to ignored `build/debian/` and refuses to overwrite existing artifacts. Local builds are not release artifacts.
 
