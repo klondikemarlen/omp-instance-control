@@ -256,19 +256,6 @@ class ProductionPublicationTest(unittest.TestCase):
             timeout=5,
         )
 
-    def assert_rejected(self, result, reason):
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(reason, result.stderr)
-        self.assertEqual(list(self.scratch.iterdir()), [])
-
-    def assert_not_verified(self, result, reason):
-        self.assert_rejected(result, reason)
-        self.assertFalse(self.verifier_calls.exists())
-
-    def assert_rejected_before_obs(self, result, reason):
-        self.assert_not_verified(result, reason)
-        self.assertFalse((self.fixture / "osc-calls").exists())
-
     def verifier_arguments(self, revision, srcmd5):
         hashes = [hashlib.sha256(contents).hexdigest() for contents in self.tested.values()]
         return f"{VERSION} {' '.join(hashes)} {revision} {srcmd5}"
@@ -300,7 +287,10 @@ class ProductionPublicationTest(unittest.TestCase):
         self.set_canonical(changed)
         result = self.publish()
 
-        self.assert_not_verified(result, "Refusing to replace version")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to replace version", result.stderr)
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
         self.assertEqual({file.name: file.read_bytes() for file in self.canonical.iterdir()}, changed)
         self.assertNotIn("commit", (self.fixture / "osc-calls").read_text().splitlines())
 
@@ -308,14 +298,20 @@ class ProductionPublicationTest(unittest.TestCase):
         self.set_obs_history("3.4.0", "3.2.1")
         result = self.publish()
 
-        self.assert_not_verified(result, "canonical OBS has already reached 3.4.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("canonical OBS has already reached 3.4.0", result.stderr)
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
         self.assertEqual((self.fixture / "revision").read_text(), "2")
 
     def test_a_historical_version_cannot_be_reintroduced_after_rollback(self):
         self.set_obs_history("3.3.0", "3.2.1")
         result = self.publish()
 
-        self.assert_not_verified(result, "Refusing to republish historical version")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Refusing to republish historical version", result.stderr)
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
         self.assertEqual((self.fixture / "revision").read_text(), "2")
 
     def test_either_artifact_hash_mismatch_prevents_any_obs_command(self):
@@ -326,30 +322,50 @@ class ProductionPublicationTest(unittest.TestCase):
                 self.set_artifact(changed)
                 result = self.publish()
 
-                self.assert_rejected_before_obs(result, "does not match the requested commit and both source digests")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("does not match the requested commit and both source digests", result.stderr)
+                self.assertFalse((self.fixture / "osc-calls").exists())
+                self.assertFalse(self.verifier_calls.exists())
+                self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_manifest_must_identify_the_requested_commit_even_when_the_digests_match(self):
         self.set_artifact(self.tested, source_sha="b" * 40)
         result = self.publish()
 
-        self.assert_rejected_before_obs(result, "does not match the requested commit and both source digests")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match the requested commit and both source digests", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_source_artifact_members_must_be_regular_files(self):
         self.set_artifact(self.tested, symlink_name=f"{PACKAGE}_{VERSION}.dsc")
         result = self.publish()
 
-        self.assert_rejected_before_obs(result, "Missing expected regular file")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing expected regular file", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_expired_artifact_is_not_built_locally(self):
         shutil.rmtree(self.artifact)
         result = self.publish()
 
-        self.assert_rejected_before_obs(result, "GitHub run 91 attempt 2. The artifact may have expired")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GitHub run 91 attempt 2. The artifact may have expired", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_requires_a_full_commit_sha_instead_of_inferring_latest(self):
         result = self.publish(commit="latest")
 
-        self.assert_rejected_before_obs(result, "Expected a full 40-character Git commit SHA")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Expected a full 40-character Git commit SHA", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_unrelated_or_unsuccessful_runs_cannot_supply_the_artifact(self):
         invalid_fields = {
@@ -373,19 +389,31 @@ class ProductionPublicationTest(unittest.TestCase):
                 self.set_workflow_run(**{field: invalid_value})
                 result = self.publish()
 
-                self.assert_rejected_before_obs(result, "No successful Ubuntu source test run on main")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("No successful Ubuntu source test run on main", result.stderr)
+                self.assertFalse((self.fixture / "osc-calls").exists())
+                self.assertFalse(self.verifier_calls.exists())
+                self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_a_commit_outside_canonical_main_is_not_publishable(self):
         (self.fixture / "main-history").write_text(f"{'b' * 40}\n")
         result = self.publish()
 
-        self.assert_rejected_before_obs(result, "requested commit is not on canonical main")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requested commit is not on canonical main", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_the_tested_commit_must_have_a_stable_debian_version(self):
         self.write_changelog("3.3.0~trial1")
         result = self.publish()
 
-        self.assert_rejected_before_obs(result, "Expected a stable X.Y.Z Debian version")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Expected a stable X.Y.Z Debian version", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_a_concurrent_local_publisher_cannot_submit_sources(self):
         lock_dir = self.home / ".cache/omp-instance-control/publish.lock"
@@ -395,13 +423,20 @@ class ProductionPublicationTest(unittest.TestCase):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = self.publish()
 
-        self.assert_rejected_before_obs(result, "Could not lock local publishing")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not lock local publishing", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_outdated_checkout_is_not_retried_or_reported_as_success(self):
         (self.fixture / "osc-commit-error").write_text("checkout outdated")
         result = self.publish()
 
-        self.assert_not_verified(result, "checkout may be outdated")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checkout may be outdated", result.stderr)
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
         self.assertEqual((self.fixture / "revision").read_text(), "2")
         self.assertEqual((self.fixture / "osc-calls").read_text().splitlines().count("commit"), 1)
 
@@ -409,7 +444,10 @@ class ProductionPublicationTest(unittest.TestCase):
         (self.fixture / "osc-commit-revision").write_text("4")
         result = self.publish()
 
-        self.assert_not_verified(result, "A concurrent OBS revision intervened")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A concurrent OBS revision intervened", result.stderr)
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_changed_readback_is_not_certified_for_publication(self):
         pinned_files = self.fixture / "obs-pinned-files" / ("3" * 32)
@@ -417,7 +455,10 @@ class ProductionPublicationTest(unittest.TestCase):
         (pinned_files / f"{PACKAGE}_{VERSION}.tar.xz").write_bytes(b"changed published source")
         result = self.publish()
 
-        self.assert_not_verified(result, "Committed OBS source bytes do not match the tested source pair")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Committed OBS source bytes do not match the tested source pair", result.stderr)
+        self.assertFalse(self.verifier_calls.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_allows_a_normal_interactive_osc_login(self):
         (self.fixture / "osc-login-reply").write_text("fixture reply")
@@ -430,7 +471,9 @@ class ProductionPublicationTest(unittest.TestCase):
         verification_error = self.fixture / "signed-verification-error"
         verification_error.write_text("No signed APT package yet")
         first_attempt = self.publish()
-        self.assert_rejected(first_attempt, "Ubuntu APT publication was not verified")
+        self.assertNotEqual(first_attempt.returncode, 0)
+        self.assertIn("Ubuntu APT publication was not verified", first_attempt.stderr)
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
         verification_error.unlink()
         retry = self.publish()
