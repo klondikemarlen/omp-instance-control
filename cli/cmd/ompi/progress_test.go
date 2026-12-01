@@ -80,12 +80,13 @@ func TestRestartRendererDistinguishesSessionsSharingDirectory(t *testing.T) {
 	renderer := &restartRenderer{}
 	renderer.setRows([]cli.Row{
 		{Status: "waiting", Record: &protocol.Record{InstanceID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CWD: "/projects/wrap", SessionID: "session-11111111"}},
+		{Status: "restarted", Record: &protocol.Record{InstanceID: "cccccccccccc", CWD: "/projects/travel"}},
 		{Status: "waiting", Record: &protocol.Record{InstanceID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", CWD: "/projects/wrap", SessionID: "session-22222222"}},
 	})
 
 	lines := plainLines(renderer.rowLines)
 
-	if !strings.Contains(lines[0], "session:11111111") || !strings.Contains(lines[1], "session:22222222") {
+	if !strings.Contains(lines[0], "/projects/travel") || !strings.Contains(lines[1], "session:11111111") || !strings.Contains(lines[2], "session:22222222") {
 		t.Fatalf("sessions in the same directory are ambiguous: %q", lines)
 	}
 }

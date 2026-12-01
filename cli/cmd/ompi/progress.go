@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ func restartRow(row cli.Row, showSession bool) progressLine {
 	}
 	lineInfo := progressLine{text: line, status: row.Status}
 	if cwd := restartWorkingDirectory(row); cwd != "" {
+		lineInfo.cwd = cwd
 		lineInfo.path = compactRestartPath(cwd)
 	}
 	if showSession {
@@ -225,6 +227,9 @@ func (renderer *restartRenderer) setRows(rows []cli.Row) {
 		showSession := pathCounts[restartWorkingDirectory(row)] > 1
 		renderer.rowLines = append(renderer.rowLines, restartRow(row, showSession))
 	}
+	slices.SortStableFunc(renderer.rowLines, func(a, b progressLine) int {
+		return strings.Compare(a.cwd, b.cwd)
+	})
 	renderer.counts = countRestartRows(rows)
 }
 
@@ -466,6 +471,7 @@ func (renderer *restartRenderer) close() {
 type progressLine struct {
 	text    string
 	status  string
+	cwd     string
 	path    string
 	details string
 }
