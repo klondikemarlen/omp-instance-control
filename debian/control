@@ -2,7 +2,9 @@ Source: omp-instance-control
 Section: utils
 Priority: optional
 Maintainer: Marlen Brunner <klondikemarlen@gmail.com>
-Build-Depends: debhelper-compat (= 13), golang-go (>= 2:1.25)
+Build-Depends: debhelper-compat (= 13),
+               golang-go (>= 2:1.25),
+               golang-github-jmespath-go-jmespath-dev (>= 0.4.0)
 Standards-Version: 4.7.0
 Homepage: https://github.com/klondikemarlen/omp-instance-control
 Rules-Requires-Root: no
