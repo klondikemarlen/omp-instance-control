@@ -16,7 +16,9 @@ test("a tab at the terminal edge does not hide the expanded tail", (t) => {
   }
   let renderer
   registerPeerMessageRenderer({ registerMessageRenderer: (_, render) => (renderer = render) })
-  const message = { content: "1234\tTAIL" }
-  const rows = renderer(message, { expanded: true }, { fg: (_, text) => text }).render(8)
-  assert.deepEqual(rows.slice(1), ["1234   T", "AIL"])
+  const message = { content: "1234\tTAIL-12345678", details: { delivery: "followUp" } }
+  const theme = { fg: (_, text) => text }
+  const draw = (expanded) => renderer(message, { expanded }, theme).render(8)
+  assert.deepEqual(draw(false), ["Peer · follow-up", "1234   T", "AIL-1234", "…"])
+  assert.deepEqual(draw(true), ["Peer · follow-up", "1234   T", "AIL-1234", "5678"])
 })
