@@ -22,7 +22,6 @@ override_dh_auto_install:
 	install -D -m 0644 omp/recovery-command.js debian/omp-instance-control/usr/share/omp-instance-control/omp/recovery-command.js
 	install -D -m 0644 omp/restart.js debian/omp-instance-control/usr/share/omp-instance-control/omp/restart.js
 	install -D -m 0644 omp/take-over.js debian/omp-instance-control/usr/share/omp-instance-control/omp/take-over.js
-	install -D -m 0644 omp/work-command.js debian/omp-instance-control/usr/share/omp-instance-control/omp/work-command.js
 	install -D -m 0644 omp/pr-resume.js debian/omp-instance-control/usr/share/omp-instance-control/omp/pr-resume.js
 	install -D -m 0644 omp/pr-resume-control.js debian/omp-instance-control/usr/share/omp-instance-control/omp/pr-resume-control.js
 	install -D -m 0644 cli/client.js debian/omp-instance-control/usr/share/omp-instance-control/cli/client.js
