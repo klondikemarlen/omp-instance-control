@@ -25,7 +25,6 @@ const controlHelp = `Usage:
   ompi control steer [--profile NAME] [--json] ID MESSAGE
   ompi control cleanup [--profile NAME] [--json]
   ompi control restore ...
-  ompi control work ...
   ompi control recover FILE
   ompi control usage [--json]
 
@@ -75,7 +74,7 @@ func run(args []string) (int, error) {
 		return 1, err
 	}
 	if code == 0 && len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(os.Stdout, "\nInstance control: ompi control list|restart ID|all|cleanup\nMessages: ompi control send|steer ID MESSAGE\nPR conversations: ompi control resume PR_URL\nSaved sessions: ompi control restore\nWork claims: ompi control work")
+		fmt.Fprintln(os.Stdout, "\nInstance control: ompi control list|restart ID|all|cleanup\nMessages: ompi control send|steer ID MESSAGE\nPR conversations: ompi control resume PR_URL\nSaved sessions: ompi control restore")
 	}
 	return code, nil
 }
@@ -119,8 +118,6 @@ func runControl(args []string) (int, error) {
 			fmt.Println("Usage: ompi control cleanup [--profile NAME] [--json]")
 		case "restore":
 			fmt.Print(restoreHelp)
-		case "work":
-			fmt.Print(workHelp)
 		case "recover":
 			fmt.Print(recoverHelp)
 		case "usage":
@@ -144,9 +141,6 @@ func runControl(args []string) (int, error) {
 	}
 	if args[0] == "restore" {
 		return runRestore(args[1:])
-	}
-	if args[0] == "work" {
-		return runWork(os.Stdout, args[1:])
 	}
 	if args[0] == "recover" {
 		return runRecover(args[1:])

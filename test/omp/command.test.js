@@ -190,7 +190,6 @@ test("when completing the root command, only the empty prefix omits cleanup and 
     "steer",
     "restore",
     "resume",
-    "work",
   ])
   assert.deepEqual(cleanupCommands, ["cleanup"])
   assert.deepEqual(takeoverCommands, ["take-over"])
@@ -214,11 +213,31 @@ test("when asking for help, cleanup and take-over remain in completion and usage
     "help cleanup",
     "help restore",
     "help resume",
-    "help work",
     "help take-over",
   ])
   assert.match(notifications[0].message, /^cleanup\s+Remove safely confirmed stale registrations/m)
   assert.match(notifications[0].message, /^take-over\s+Prepare a plain-OMP session/m)
+  assert.doesNotMatch(notifications[0].message, /^work\s/m)
+})
+
+test("when invoking a retired work command, slash rejects it instead of dispatching it", async () => {
+  // Arrange
+  const ctx = createContext(process.cwd())
+  const { command, notifications } = createCommand(ctx)
+
+  // Act
+  await command.handler("work list", ctx)
+  await command.handler("work resume https://github.com/owner/project/pull/17", ctx)
+
+  // Assert
+  assert.deepEqual(
+    notifications.map(({ level }) => level),
+    ["error", "error"]
+  )
+
+  for (const { message } of notifications) {
+    assert.equal(message, "Usage: /ompi COMMAND; use /ompi help.")
+  }
 })
 
 test("when completion reaches consumed or conflicting choices, only valid next options remain", () => {

@@ -112,20 +112,6 @@ function creationResult(text = prURL, fields = {}, parentId = "call") {
   })
 }
 
-function workClaim(scope, cwd, sessionFile, sessionId) {
-  return {
-    version: 1,
-    scope: scope.id,
-    sessionId,
-    sessionFile,
-    cwd,
-    url: prURL,
-    summary: "Private work summary, not distinguishing evidence",
-    branch: "private-branch",
-    updatedAt: timestamp,
-  }
-}
-
 function transferNotice(details) {
   return {
     type: "custom_message",
@@ -139,11 +125,11 @@ function jsonl(...records) {
   return `${records.map((record) => JSON.stringify(record)).join("\n")}\n`
 }
 
-test("when claims and creation records match, lookup distinguishes their evidence", async (t) => {
+test("when multiple transcripts record PR creation, lookup lists both by activity without exposing titles", async (t) => {
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
   const historical = path.join(bucket, filename("historical"))
-  const claimed = path.join(bucket, filename("claimed"))
+  const recent = path.join(bucket, filename("recent"))
   const title = JSON.stringify({
     type: "title",
     v: 1,
@@ -173,24 +159,19 @@ test("when claims and creation records match, lookup distinguishes their evidenc
     `${title}\n${jsonl(sessionHeader("historical", cwd), creationCall(), result)}`
   )
   await utimes(historical, olderActivity, olderActivity)
-  await writeFile(claimed, jsonl(sessionHeader("claimed", cwd), creationCall(), creationResult()))
-  await utimes(claimed, latestActivity, latestActivity)
+  await writeFile(recent, jsonl(sessionHeader("recent", cwd), creationCall(), creationResult()))
+  await utimes(recent, latestActivity, latestActivity)
 
   // Act
-  const candidates = await findResumeCandidates(
-    scope,
-    prURL,
-    [workClaim(scope, cwd, claimed, "claimed")],
-    cwd
-  )
+  const candidates = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
   assert.deepEqual(candidates, [
     {
-      sessionId: "claimed",
-      sessionFile: claimed,
+      sessionId: "recent",
+      sessionFile: recent,
       cwd,
-      evidence: "Explicit work claim",
+      evidence: "Created this pull request",
       updatedAt: latestActivity.toISOString(),
     },
     {
@@ -272,54 +253,38 @@ test("when a transcript only mentions the PR or lacks a successful creation, loo
   }
 
   // Act
-  const candidates = await findResumeCandidates(scope, prURL, [], cwd)
+  const candidates = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
   assert.deepEqual(candidates, [])
 })
 
-test("when claims outlive their transcripts, only a matching saved identity is offered", async (t) => {
+test("when the journal header does not match its file identity, lookup excludes its creation records", async (t) => {
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
-  const valid = path.join(bucket, filename("valid"))
   const recycled = path.join(bucket, filename("recycled"))
   const malformed = path.join(bucket, filename("malformed"))
-  const wrongScope = path.join(bucket, filename("wrong-scope"))
-  const missing = path.join(bucket, filename("missing"))
-  await writeFile(valid, jsonl(sessionHeader("valid", cwd)))
-  await writeFile(recycled, jsonl(sessionHeader("some-other-id", cwd)))
+  await writeFile(
+    recycled,
+    jsonl(sessionHeader("some-other-id", cwd), creationCall(), creationResult())
+  )
   const shortTitle = {
     type: "title",
     v: 1,
   }
-  await writeFile(malformed, jsonl(shortTitle, sessionHeader("malformed", cwd)))
-  await writeFile(wrongScope, jsonl(sessionHeader("wrong-scope", cwd)))
-  const claims = [
-    workClaim(scope, "/private/stale-claim-directory", valid, "valid"),
-    workClaim(scope, cwd, recycled, "recycled"),
-    workClaim(scope, cwd, malformed, "malformed"),
-    workClaim(
-      {
-        id: "0000000000000000",
-      },
-      cwd,
-      wrongScope,
-      "wrong-scope"
-    ),
-    workClaim(scope, cwd, missing, "missing"),
-  ]
+  await writeFile(
+    malformed,
+    jsonl(shortTitle, sessionHeader("malformed", cwd), creationCall(), creationResult())
+  )
 
   // Act
-  const candidates = await findResumeCandidates(scope, prURL, claims, cwd)
+  const candidates = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
-  assert.equal(candidates.length, 1)
-  assert.equal(candidates[0].sessionId, "valid")
-  assert.equal(candidates[0].cwd, cwd)
-  assert.equal(candidates[0].evidence, "Explicit work claim")
+  assert.deepEqual(candidates, [])
 })
 
-test("when work belongs to another directory, only its explicit claim is listed", async (t) => {
+test("when creation evidence belongs to another directory, lookup and revalidation exclude it here", async (t) => {
   // Arrange
   const { bucket, cwd, root, scope } = await createFixture(t)
   const sessionFile = path.join(bucket, filename("other-project"))
@@ -329,17 +294,16 @@ test("when work belongs to another directory, only its explicit claim is listed"
     jsonl(sessionHeader("other-project", otherCwd), creationCall(), creationResult())
   )
 
-  const claim = workClaim(scope, otherCwd, sessionFile, "other-project")
-
   // Act
-  const unclaimed = await findResumeCandidates(scope, prURL, [], cwd)
-  const [candidate] = await findResumeCandidates(scope, prURL, [claim], cwd)
+  const candidates = await findResumeCandidates(scope, prURL, cwd)
+  const [candidate] = await findResumeCandidates(scope, prURL, otherCwd)
+  const revalidated = await revalidateResumeCandidate(scope, prURL, candidate, cwd)
 
   // Assert
-  assert.deepEqual(unclaimed, [])
+  assert.deepEqual(candidates, [])
   assert.equal(candidate.sessionFile, sessionFile)
   assert.equal(candidate.cwd, otherCwd)
-  assert.equal(candidate.evidence, "Explicit work claim")
+  assert.equal(revalidated, null)
 })
 
 test("when journals cross a storage boundary, lookup excludes them from the current profile", async (t) => {
@@ -387,17 +351,10 @@ test("when journals cross a storage boundary, lookup excludes them from the curr
   await symlink(foreign, symlinked)
   await symlink(otherBucket, path.join(path.dirname(bucket), "-alias"))
   await link(outsideHardlink, hardlinked)
-  const claims = [
-    workClaim(scope, cwd, foreign, "foreign"),
-    workClaim(scope, cwd, nested, "subprocess"),
-    workClaim(scope, cwd, symlinked, "foreign"),
-    workClaim(scope, cwd, hardlinked, "hardlinked"),
-    workClaim(scope, cwd, readOnly, "readonly"),
-  ]
 
   // Act
-  const matches = await findResumeCandidates(scope, prURL, claims, cwd)
-  const otherMatches = await findResumeCandidates(other, prURL, [], cwd)
+  const matches = await findResumeCandidates(scope, prURL, cwd)
+  const otherMatches = await findResumeCandidates(other, prURL, cwd)
 
   // Assert
   assert.deepEqual(matches, [])
@@ -421,7 +378,7 @@ test("when a large message precedes PR creation, the original conversation is fo
   )
 
   // Act
-  const [candidate] = await findResumeCandidates(scope, prURL, [], cwd)
+  const [candidate] = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
   assert.equal(candidate.sessionId, "long-session")
@@ -440,7 +397,7 @@ test("when an older journal lacks tree IDs, ordered tool results identify PR cre
   await writeFile(sessionFile, jsonl(header, call, result))
 
   // Act
-  const [candidate] = await findResumeCandidates(scope, prURL, [], cwd)
+  const [candidate] = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
   assert.equal(candidate.sessionId, "legacy")
@@ -451,21 +408,20 @@ test("when a selected transcript moves or disappears, revalidation rejects its s
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
   const sessionFile = path.join(bucket, filename("selected"))
-  const claim = workClaim(scope, cwd, sessionFile, "selected")
-  const original = jsonl(sessionHeader("selected", cwd))
+  const original = jsonl(sessionHeader("selected", cwd), creationCall(), creationResult())
   await writeFile(sessionFile, original)
   // Act
-  const [candidate] = await findResumeCandidates(scope, prURL, [claim], cwd)
+  const [candidate] = await findResumeCandidates(scope, prURL, cwd)
   // Assert
-  assert.deepEqual(await revalidateResumeCandidate(scope, prURL, [claim], candidate), candidate)
+  assert.deepEqual(await revalidateResumeCandidate(scope, prURL, candidate, cwd), candidate)
 
   const departed = transferNotice({
     kind: "departed",
     to: "another-machine",
   })
   await appendFile(sessionFile, jsonl(departed))
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [claim], candidate), null)
-  assert.deepEqual(await findResumeCandidates(scope, prURL, [claim], cwd), [])
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
+  assert.deepEqual(await findResumeCandidates(scope, prURL, cwd), [])
 
   const arrived = transferNotice({
     kind: "arrived",
@@ -473,7 +429,7 @@ test("when a selected transcript moves or disappears, revalidation rejects its s
     cwd,
   })
   await appendFile(sessionFile, jsonl(arrived))
-  const returned = await revalidateResumeCandidate(scope, prURL, [claim], candidate)
+  const returned = await revalidateResumeCandidate(scope, prURL, candidate, cwd)
   assert.equal(returned?.sessionId, "selected")
 
   const forked = transferNotice({
@@ -482,16 +438,22 @@ test("when a selected transcript moves or disappears, revalidation rejects its s
     to: "remote",
   })
   await appendFile(sessionFile, jsonl(forked))
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [claim], candidate), null)
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
 
-  await writeFile(sessionFile, jsonl(sessionHeader("selected", path.join(cwd, "moved"))))
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [claim], candidate), null)
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader("selected", path.join(cwd, "moved")), creationCall(), creationResult())
+  )
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
 
-  await writeFile(sessionFile, jsonl(sessionHeader("replacement", cwd)))
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [claim], candidate), null)
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader("replacement", cwd), creationCall(), creationResult())
+  )
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
 
   await rm(sessionFile)
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [claim], candidate), null)
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
 })
 
 test("when ownership evidence disappears or a transfer is unreadable, revalidation refuses resume", async (t) => {
@@ -500,7 +462,7 @@ test("when ownership evidence disappears or a transfer is unreadable, revalidati
   const sessionFile = path.join(bucket, filename("historical"))
   const header = jsonl(sessionHeader("historical", cwd))
   await writeFile(sessionFile, `${header}${jsonl(creationCall(), creationResult())}`)
-  const [candidate] = await findResumeCandidates(scope, prURL, [], cwd)
+  const [candidate] = await findResumeCandidates(scope, prURL, cwd)
 
   const opaque = transferNotice({
     kind: "departed",
@@ -509,10 +471,10 @@ test("when ownership evidence disappears or a transfer is unreadable, revalidati
   // Act
   await appendFile(sessionFile, jsonl(opaque))
   // Assert
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [], candidate), null)
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
 
   await writeFile(sessionFile, header)
-  assert.equal(await revalidateResumeCandidate(scope, prURL, [], candidate), null)
+  assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
 })
 
 test("when a resume URL is provided, only a qualified GitHub PR is accepted", () => {

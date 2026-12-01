@@ -56,6 +56,18 @@ func TestUnknownUsageFeatureCreatesNoStorage(t *testing.T) {
 	}
 }
 
+func TestRetiredUsageFeatureCreatesNoStorage(t *testing.T) {
+	scope := protocol.Scope{
+		AgentDir: filepath.Join(t.TempDir(), "agent"),
+	}
+
+	AppendCLIUsage(scope, "work.set")
+
+	if _, err := os.Lstat(scope.AgentDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired feature created storage: %v", err)
+	}
+}
+
 func TestUsageRefusesSymlinkedDirectoryComponents(t *testing.T) {
 	for _, component := range []string{"agent", "instance-control", "usage-v1"} {
 		t.Run(component, func(t *testing.T) {

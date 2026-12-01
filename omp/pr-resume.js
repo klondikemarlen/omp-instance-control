@@ -2,7 +2,6 @@ import { lstat, realpath } from "node:fs/promises"
 import path from "node:path"
 
 import { findResumeCandidates, revalidateResumeCandidate } from "../linux/pr-resume.js"
-import { readPRResumeClaims } from "./work-command.js"
 
 export const RESUME_HELP = [
   "Usage: /ompi resume https://github.com/OWNER/REPO/pull/N",
@@ -116,19 +115,17 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
   }
 
   await requireUnchangedSource()
-  const claims = await readPRResumeClaims(runtime, source.cwd, url)
-  const candidates = await findResumeCandidates(scope, url, claims, source.cwd)
+  const candidates = await findResumeCandidates(scope, url, source.cwd)
   await requireUnchangedSource()
   if (candidates.length === 0) {
     return {
       status: "not-found",
-      message: "No saved PR conversation found in this directory or claimed in this ompi profile.",
+      message:
+        "No saved conversation that created this PR was found in this directory. To look elsewhere, use OMP's /resume picker.",
     }
   }
 
-  const labels = candidates.map((candidate, index) =>
-    candidateLabel(candidate, index, claims, scope, url)
-  )
+  const labels = candidates.map(candidateLabel)
   const choice = await ctx.ui.select("Choose a PR conversation to resume", labels)
   if (choice === undefined) {
     return CANCELLED
@@ -155,14 +152,6 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
   requireFreeLease(probeSessionLeases, target.sessionId)
   await requireUnchangedSource()
 
-  // The 19.2.1 extension command supplies no onCwdChange callback. Its native
-  // picker is a distinct path that can change projects with the user's input.
-  if (target.cwd !== source.cwd) {
-    throw new Error(
-      "This PR conversation uses another directory. Use OMP's /resume picker manually; this terminal was not switched."
-    )
-  }
-
   const targetStamp = await savedSessionStamp(target.sessionFile)
   if (!targetStamp) {
     throw new Error(TARGET_CHANGED)
@@ -180,8 +169,6 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
   }
 
   await requireUnchangedSource()
-  const currentClaims = await readPRResumeClaims(runtime, source.cwd, url)
-  await requireUnchangedSource()
   if (runtime.resumingPR) {
     throw new Error("A PR resume is already in progress in this terminal.")
   }
@@ -198,14 +185,8 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
       releaseSource = claimJournal(storage, probeSessionLeases, source)
     }
     releaseTarget = claimJournal(storage, probeSessionLeases, target)
-    const latest = await revalidateResumeCandidate(scope, url, currentClaims, target)
-    if (
-      !latest ||
-      !isSameSession(latest, target) ||
-      latest.evidence !== target.evidence ||
-      latest.updatedAt !== target.updatedAt ||
-      candidateLabel(latest, selectedIndex, currentClaims, scope, url) !== choice
-    ) {
+    const latest = await revalidateResumeCandidate(scope, url, target, source.cwd)
+    if (!latest || !isSameSession(latest, target) || latest.updatedAt !== target.updatedAt) {
       throw new Error(TARGET_CHANGED)
     }
 
@@ -316,37 +297,8 @@ function isQuiescent(ctx) {
   )
 }
 
-function candidateLabel(
-  { evidence, cwd, updatedAt, sessionId, sessionFile },
-  index,
-  claims,
-  scope,
-  url
-) {
-  const claim = claims.find(
-    (row) =>
-      row?.version === 1 &&
-      row.scope === scope.id &&
-      row.url === url &&
-      row.sessionId === sessionId &&
-      row.sessionFile === sessionFile
-  )
-  const safeBranch = safeLabelText(claim?.branch)
-  const safeSummary = safeLabelText(claim?.summary)
-  const detail = safeBranch || safeSummary || safeLabelText(path.basename(cwd))
-  const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, "?").slice(-8)
-  return `${evidence} — ${detail} — ${updatedAt} — ${safeId} (${index + 1})`
-}
-
-function safeLabelText(text) {
-  if (typeof text !== "string") {
-    return ""
-  }
-
-  return text
-    .replace(/[^\p{L}\p{N} ._/-]/gu, "?")
-    .trim()
-    .slice(0, 48)
+function candidateLabel({ evidence, updatedAt, sessionId }, index) {
+  return `${evidence} — ${updatedAt} — ${sessionId.slice(-8)} (${index + 1})`
 }
 
 async function savedSessionStamp(file) {

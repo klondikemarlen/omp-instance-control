@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { access, mkdir, readFile, unlink, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
 import test from "node:test"
 
@@ -12,7 +12,7 @@ const URL = "https://github.com/owner/repo/pull/111"
 const TIME = "2026-11-01T14:00:00.000Z"
 const COMMAND = `resume ${URL}`
 
-async function writeJournal(directory, sessionId, cwd) {
+async function writeJournal(directory, sessionId, cwd, { createdPullRequest = false } = {}) {
   const sessionFile = path.join(directory, `2026-11-01T14-00-00-000Z_${sessionId}.jsonl`)
   const header = {
     type: "session",
@@ -21,9 +21,9 @@ async function writeJournal(directory, sessionId, cwd) {
     cwd,
     timestamp: TIME,
   }
-  const leaf = {
+  const assistant = {
     type: "message",
-    id: `${sessionId}-leaf`,
+    id: `${sessionId}-assistant`,
     parentId: null,
     timestamp: TIME,
     message: {
@@ -31,7 +31,37 @@ async function writeJournal(directory, sessionId, cwd) {
       content: [],
     },
   }
-  const transcript = `${JSON.stringify(header)}\n${JSON.stringify(leaf)}\n`
+  const journal = [header, assistant]
+  if (createdPullRequest) {
+    assistant.message.content.push({
+      type: "toolCall",
+      name: "bash",
+      id: "create-pr",
+      arguments: {
+        command: "gh pr create --title 'Resume the PR' --body 'Original work'",
+      },
+    })
+    journal.push({
+      type: "message",
+      id: `${sessionId}-result`,
+      parentId: assistant.id,
+      timestamp: TIME,
+      message: {
+        role: "toolResult",
+        toolName: "bash",
+        toolCallId: "create-pr",
+        isError: false,
+        content: [
+          {
+            type: "text",
+            text: URL,
+          },
+        ],
+      },
+    })
+  }
+  const leaf = journal.at(-1)
+  const transcript = `${journal.map((entry) => JSON.stringify(entry)).join("\n")}\n`
   await writeFile(sessionFile, transcript, {
     mode: 0o600,
   })
@@ -44,55 +74,28 @@ async function writeJournal(directory, sessionId, cwd) {
   }
 }
 
-async function createResumeFixture(t, { freshStart = false } = {}) {
+async function createResumeFixture(
+  t,
+  { freshStart = false, sourceCreatedPullRequest = false, targetCwd } = {}
+) {
   const fixture = await createFixture()
   t.after(fixture.close)
   const { cwd } = fixture
   const scope = getScope({ cwd })
   const directory = path.join(scope.agentDir, "sessions", "--worktree")
-  const executable = path.join(fixture.root, "native-ompi")
-  const claimsPath = path.join(fixture.root, "claims.json")
-  const nativeCallsPath = path.join(fixture.root, "native-argv.jsonl")
   await mkdir(directory, {
     mode: 0o700,
     recursive: true,
   })
-  const source = await writeJournal(directory, "source-conversation", cwd)
-  const target = await writeJournal(directory, "target-conversation", cwd)
+  const source = await writeJournal(directory, "conversation-source", cwd, {
+    createdPullRequest: sourceCreatedPullRequest,
+  })
+  const target = await writeJournal(directory, "conversation-target", targetCwd ?? cwd, {
+    createdPullRequest: true,
+  })
   if (freshStart) {
     await unlink(source.sessionFile)
   }
-  const nativeTool = [
-    `#!${process.execPath}`,
-    'const { appendFileSync, readFileSync } = require("node:fs")',
-    "const args = process.argv.slice(2)",
-    'if (args.includes("--help")) {',
-    '  console.log("Usage: ompi control work COMMAND [OPTIONS]")',
-    "} else {",
-    `  appendFileSync(${JSON.stringify(nativeCallsPath)}, JSON.stringify(args) + "\\n")`,
-    `  process.stdout.write(readFileSync(${JSON.stringify(claimsPath)}))`,
-    "}",
-  ].join("\n")
-  await writeFile(executable, nativeTool, {
-    mode: 0o700,
-  })
-
-  function makeClaim({ sessionFile, sessionId, header }, branch) {
-    return {
-      version: 1,
-      scope: scope.id,
-      url: URL,
-      sessionFile,
-      sessionId,
-      cwd: header.cwd,
-      branch,
-      summary: "PR continuation",
-      updatedAt: TIME,
-    }
-  }
-  const claim = makeClaim(target, "issue-111/resume-pr")
-  await writeFile(claimsPath, JSON.stringify([claim]))
-
   const records = []
   const notifications = []
   const switches = []
@@ -220,9 +223,6 @@ async function createResumeFixture(t, { freshStart = false } = {}) {
       scope,
       directory: fixture.root,
       token: "e".repeat(32),
-      native: {
-        executable,
-      },
       ...(freshStart
         ? {
             prResume: {
@@ -282,30 +282,30 @@ async function createResumeFixture(t, { freshStart = false } = {}) {
     ownLeases,
     otherLeases,
     unknownLeases,
-    nativeCallsPath,
     resultPath: path.join(fixture.root, "pr-resume-result.json"),
-    async setClaims(...claims) {
-      await writeFile(claimsPath, JSON.stringify(claims))
-    },
-    async addCandidate(id, branch, candidateCwd = cwd) {
-      const session = await writeJournal(directory, id, candidateCwd)
+    async addCandidate(id) {
+      const session = await writeJournal(directory, id, cwd, {
+        createdPullRequest: true,
+      })
       sessions.set(session.sessionFile, session)
-      return makeClaim(session, branch)
+      return session
     },
-    makeClaim,
   }
 }
 
-test("when slash resumes a selected PR claim, it verifies the original session and keeps its lease", async (t) => {
+test("when slash resumes one of two conversations with PR creation evidence, it opens the selected original and keeps its lease", async (t) => {
   // Arrange
   const fixture = await createResumeFixture(t)
   const { command, ctx, source, target } = fixture
-  const extra = await fixture.addCandidate("different-conversation", "other/PR work\u202e")
-  await fixture.setClaims(fixture.makeClaim(target, "wanted/PR work"), extra)
+  const extra = await fixture.addCandidate("different-original")
+  const olderActivity = new Date(TIME)
+  const newerActivity = new Date("2026-11-01T15:00:00.000Z")
+  await utimes(target.sessionFile, olderActivity, olderActivity)
+  await utimes(extra.sessionFile, newerActivity, newerActivity)
   const pick = ctx.ui.select
   ctx.ui.select = async (title, choices) => {
     await pick(title, choices)
-    return choices.find((choice) => choice.includes("wanted/PR work"))
+    return choices.find((choice) => choice.includes(target.sessionId.slice(-8)))
   }
 
   // Act
@@ -313,8 +313,9 @@ test("when slash resumes a selected PR claim, it verifies the original session a
 
   // Assert
   assert.equal(fixture.picks[0][0], "Choose a PR conversation to resume")
-  assert.equal(fixture.picks[0][1].length, 2)
-  assert.ok(fixture.picks[0][1].some((choice) => choice.includes("other/PR work?")))
+  const [, choices] = fixture.picks[0]
+  assert.equal(choices.length, 2)
+  assert.ok(choices[0].includes(extra.sessionId.slice(-8)))
   assert.equal(fixture.confirms[0][0], "Resume the original PR conversation?")
   assert.equal(ctx.sessionManager.getSessionId(), target.sessionId)
   assert.equal(ctx.sessionManager.getSessionFile(), target.sessionFile)
@@ -326,17 +327,9 @@ test("when slash resumes a selected PR claim, it verifies the original session a
   assert.deepEqual(fixture.notifications, [
     ["Resumed the original PR conversation in this terminal.", "info"],
   ])
-  const argv = (await readFile(fixture.nativeCallsPath, "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-  assert.deepEqual(argv, [
-    ["control", "work", "find", "--json", "--", URL],
-    ["control", "work", "find", "--json", "--", URL],
-  ])
 })
 
-test("when one PR claim matches, cancelling selection does not confirm or change the session", async (t) => {
+test("when one conversation has PR creation evidence, cancelling selection does not confirm or switch", async (t) => {
   // Arrange
   const { command, ctx, source, switches, confirms, notifications } = await createResumeFixture(t)
   ctx.ui.select = async () => undefined
@@ -353,9 +346,13 @@ test("when one PR claim matches, cancelling selection does not confirm or change
 
 test("when the PR conversation is already active here, slash does not write or acquire another lease", async (t) => {
   // Arrange
-  const fixture = await createResumeFixture(t)
-  const { command, ctx, source, switches, confirms, entries, notifications } = fixture
-  await fixture.setClaims(fixture.makeClaim(source, "active/pr"))
+  const { command, ctx, source, switches, confirms, entries, notifications } =
+    await createResumeFixture(t, {
+      sourceCreatedPullRequest: true,
+    })
+  ctx.ui.select = async (_title, choices) => {
+    return choices.find((choice) => choice.includes(source.sessionId.slice(-8)))
+  }
 
   // Act
   await command.handler(COMMAND, ctx)
@@ -461,12 +458,11 @@ test("when a managed restart is pending for the target, slash refuses an unlease
   assert.equal(fixture.notifications[0][1], "error")
 })
 
-test("when the selected claim belongs to another directory, slash offers only manual resume", async (t) => {
+test("when PR creation was recorded in another directory, slash offers no candidates", async (t) => {
   // Arrange
-  const fixture = await createResumeFixture(t)
-  const otherDirectory = path.join(fixture.ctx.cwd, "other-project")
-  const claim = await fixture.addCandidate("other-project", "work/PR", otherDirectory)
-  await fixture.setClaims(claim)
+  const fixture = await createResumeFixture(t, {
+    targetCwd: "/another-project",
+  })
 
   // Act
   await fixture.command.handler(COMMAND, fixture.ctx)
@@ -474,8 +470,12 @@ test("when the selected claim belongs to another directory, slash offers only ma
   // Assert
   assert.deepEqual(fixture.switches, [])
   assert.deepEqual(fixture.confirms, [])
-  assert.match(fixture.notifications[0][0], /uses another directory.*\/resume picker manually/)
-  assert.equal(fixture.notifications[0][1], "error")
+  assert.deepEqual(fixture.picks, [])
+  assert.match(
+    fixture.notifications[0][0],
+    /No saved conversation that created this PR.*\/resume picker/
+  )
+  assert.equal(fixture.notifications[0][1], "info")
 })
 
 test("when slash resume is given an issue URL or a profile override, it reports usage", async (t) => {
@@ -494,19 +494,6 @@ test("when slash resume is given an issue URL or a profile override, it reports 
     assert.match(message, /^Usage: \/ompi resume /)
     assert.equal(type, "error")
   }
-})
-
-test("when using the retired slash resume spelling, it shows migration help without looking up work", async (t) => {
-  // Arrange
-  const { command, ctx, switches, notifications, picks } = await createResumeFixture(t)
-
-  // Act
-  await command.handler(`work ${COMMAND}`, ctx)
-
-  // Assert
-  assert.deepEqual(picks, [])
-  assert.deepEqual(switches, [])
-  assert.deepEqual(notifications, [["PR resume moved to /ompi resume PR_URL.", "error"]])
 })
 
 test("when requesting slash resume help, it describes the guarded operation without opening a chooser", async (t) => {

@@ -20,7 +20,6 @@ import { recordSlashUsage } from "../linux/usage.js"
 import { createRestoreCommand, getRestoreScope } from "./recovery-command.js"
 import { resumePullRequest, RESUME_HELP } from "./pr-resume.js"
 import { requestWrapperRestart } from "./restart.js"
-import { parseWorkLookupOptions, WORK_HELP, WORK_OPERATIONS, workCommand } from "./work-command.js"
 
 const COMMAND = "ompi"
 const PROGRESS_WIDGET = "ompi-restart-progress"
@@ -34,7 +33,6 @@ const ACTION_COMPLETIONS = [
   "cleanup",
   "restore",
   "resume",
-  "work",
   "take-over",
 ]
 const ROOT_COMPLETIONS = ["help", "version", ...ACTION_COMPLETIONS]
@@ -560,8 +558,7 @@ function getArgumentCompletions(
   profileNames,
   cwd,
   defaultScope,
-  recoveryIds,
-  workProfileNames
+  recoveryIds
 ) {
   const trailingSpace = /\s$/.test(argumentText)
   const tokens = argumentText.trim() ? argumentText.trim().split(/\s+/) : []
@@ -569,9 +566,6 @@ function getArgumentCompletions(
   const completedTokens = trailingSpace ? tokens : [...tokens]
   if (SEND_ACTIONS.has(completedTokens[0])) {
     return getSendCompletions(completedTokens, tokenPrefix, completionIds, profileNames, cwd)
-  }
-  if (completedTokens[0] === "work") {
-    return getWorkCompletions(completedTokens, tokenPrefix, workProfileNames)
   }
   const context = completionContext(completedTokens.slice(1))
   if (context.ended || context.options.has("help") || context.options.has("version")) return []
@@ -642,66 +636,6 @@ function getArgumentCompletions(
     candidates
       .filter((option) => !context.options.has(option.slice(2)))
       .map((value) => completionItem(value)),
-    completedTokens,
-    tokenPrefix
-  )
-}
-
-function getWorkCompletions(completedTokens, tokenPrefix, profileNames) {
-  const [, operation, ...tokens] = completedTokens
-  if (!operation) {
-    return completionValues(
-      WORK_OPERATIONS.map((value) => completionItem(value)),
-      completedTokens,
-      tokenPrefix
-    )
-  }
-  if (operation === "set" && tokens.length === 0 && tokenPrefix.startsWith("-")) {
-    return completionValues([completionItem("--branch")], completedTokens, tokenPrefix)
-  }
-  if (operation !== "list" && operation !== "find") {
-    return []
-  }
-
-  if (tokens.includes("--")) {
-    return []
-  }
-  const pendingProfile = tokens.at(-1) === "--profile"
-  const completeOptions = pendingProfile ? tokens.slice(0, -1) : tokens
-  let parsed
-  try {
-    parsed = parseWorkLookupOptions(completeOptions)
-  } catch {
-    return []
-  }
-  const maximumPositionals = operation === "find" ? 1 : 0
-  if (parsed.positionals.length > maximumPositionals) {
-    return []
-  }
-
-  const inlineProfile = !pendingProfile && tokenPrefix.startsWith("--profile=")
-
-  if (pendingProfile || inlineProfile) {
-    return completionValues(
-      profileNames.map((name) => {
-        if (inlineProfile) {
-          return completionItem(`--profile=${name}`, name)
-        }
-
-        return completionItem(name)
-      }),
-      completedTokens,
-      tokenPrefix
-    )
-  }
-  if (!tokenPrefix.startsWith("-")) {
-    return []
-  }
-
-  return completionValues(
-    LIST_COMPLETIONS.filter((option) => !Object.hasOwn(parsed.values, option.slice(2))).map(
-      (value) => completionItem(value)
-    ),
     completedTokens,
     tokenPrefix
   )
@@ -883,7 +817,6 @@ export function registerOmpiCommand(
   const recoveryIds = new Map()
   let completionCwd
   let profileNames = ["default"]
-  let workProfileNames
 
   async function refreshProfileNames(scope) {
     try {
@@ -925,19 +858,6 @@ export function registerOmpiCommand(
       scope = getScope({ cwd: ctx.cwd, profile: normalizeProfile(profile) })
       restoreScope = getRestoreScope(profile, getRuntime()?.launch.scope)
       const profiles = await refreshProfileNames(scope)
-      const launchScope = getRuntime()?.launch.scope
-      if (
-        launchScope &&
-        (launchScope.configRoot !== scope.configRoot || launchScope.profile !== scope.profile)
-      ) {
-        try {
-          workProfileNames = await listProfileNames(launchScope)
-        } catch {
-          workProfileNames = [...new Set(["default", launchScope.profile])]
-        }
-      } else {
-        workProfileNames = undefined
-      }
       await refreshSavedNameCompletions(profiles)
       const transport = await createTransport(scope)
       const rows = await listInstances(transport)
@@ -970,8 +890,7 @@ export function registerOmpiCommand(
         profileNames,
         completionCwd,
         getRuntime()?.launch.scope,
-        recoveryIds,
-        workProfileNames ?? profileNames
+        recoveryIds
       )
     },
     async handler(args, ctx) {
@@ -982,12 +901,6 @@ export function registerOmpiCommand(
       completionCwd = ctx.cwd
 
       try {
-        if (/^\s*work(?:\s|$)/.test(args)) {
-          const result = await workCommand(args, ctx, getRuntime)
-          ctx.ui.notify(result.split("\n").map(safeTerminalText).join("\n"), "info")
-          return
-        }
-
         const { action, operation, name, helpTarget, target, message, values } =
           parseOmpiArguments(args)
         if (action === "help") {
@@ -1000,7 +913,6 @@ export function registerOmpiCommand(
               "steer ID MESSAGE     Redirect a peer's active work with a message",
               "restore [NAME]       Choose a recoverable conversation",
               "resume PR_URL        Switch to the original saved PR conversation",
-              "work list|find|set|clear  Inspect or claim GitHub work",
               "cleanup              Remove safely confirmed stale registrations",
               "take-over            Prepare a plain-OMP session for manual relaunch",
               "help [COMMAND]       Show usage and advanced options",
@@ -1031,7 +943,6 @@ export function registerOmpiCommand(
             ],
             cleanup: ["Usage: /ompi cleanup [--profile NAME] [--json]"],
             resume: RESUME_HELP,
-            work: WORK_HELP,
             restore: [
               "Usage: /ompi restore [NAME] [--profile NAME]",
               "/ompi restore save NAME [--instance ID] [--profile NAME]",

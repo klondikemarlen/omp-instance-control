@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/klondikemarlen/omp-instance-control/linux"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
@@ -35,8 +34,8 @@ func runResume(args []string) (int, error) {
 	if len(positionals) != 1 {
 		return 0, usageError("use 'ompi control resume PR_URL'; exactly one GitHub pull request URL is required")
 	}
-	url, err := protocol.NormalizeWorkURL(positionals[0])
-	if err != nil || !strings.HasSuffix(url[:strings.LastIndexByte(url, '/')], "/pull") {
+	url, err := protocol.NormalizePullRequestURL(positionals[0])
+	if err != nil {
 		return 0, usageError("PR_URL must be https://github.com/OWNER/REPO/pull/N")
 	}
 

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +29,6 @@ func TestUsageDoesNotCreateStorageForNonDispatches(t *testing.T) {
 		{"list", "--version"},
 		{"restart", "--help"},
 		{"restart", "invalid id"},
-		{"work", "--help"},
 		{"resume", "--help"},
 		{"resume", "https://github.com/example/project/issues/116"},
 		{"restore", "--version"},
@@ -143,21 +141,6 @@ func TestFailedRecoveryAttemptCountsWithoutRecordingPath(t *testing.T) {
 	}
 }
 
-func TestGuardedWorkDelegationDoesNotCountAsCLIUsage(t *testing.T) {
-	scope := setUsageEnvironment(t, "1")
-	_, err := runWork(io.Discard, []string{
-		"clear",
-		"--expect-session-id", "private-session",
-		"--expect-session-file", filepath.Join(t.TempDir(), "transcript.jsonl"),
-		strings.Repeat("a", 32),
-	})
-	if err == nil || errors.Is(err, errUsage) {
-		t.Fatalf("wanted a dispatched but failed guarded mutation, got %v", err)
-	}
-
-	assertNoUsageDirectory(t, scope)
-}
-
 func TestUsageReportReadsBothSurfacesIndependentOfOptIn(t *testing.T) {
 	scope := setUsageEnvironment(t, "0")
 	dir := filepath.Join(scope.AgentDir, "instance-control", "usage-v1")
@@ -170,6 +153,12 @@ func TestUsageReportReadsBothSurfacesIndependentOfOptIn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "slash.restore.list"), []byte{0}, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "cli.work.set"), []byte{0, 0, 0}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "slash.work.find"), []byte{0}, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "slash.unknown"), []byte{0}, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +167,7 @@ func TestUsageReportReadsBothSurfacesIndependentOfOptIn(t *testing.T) {
 	if code, err := runUsage(&report, []string{"--json"}); code != 0 || err != nil {
 		t.Fatalf("usage report failed: code=%d err=%v", code, err)
 	}
-	want := `[{"surface":"cli","feature":"list","count":2},{"surface":"slash","feature":"restore.list","count":1}]` + "\n"
+	want := `[{"surface":"cli","feature":"list","count":2},{"surface":"cli","feature":"work.set","count":3},{"surface":"slash","feature":"restore.list","count":1},{"surface":"slash","feature":"work.find","count":1}]` + "\n"
 	if report.String() != want {
 		t.Fatalf("usage report: got %q, want %q", report.String(), want)
 	}
