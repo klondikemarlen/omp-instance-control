@@ -23,8 +23,12 @@ export function registerPeerMessageRenderer(pi) {
         const lines = globalThis.Bun.wrapAnsi(safeBody, width, { hard: true, trim: false }).split(
           "\n"
         )
-        if (expanded || lines.length <= 2) return [heading, ...lines]
-        return [heading, lines[0], lines[1], theme.fg("dim", "…")]
+        if (expanded || lines.length <= 2) {
+          return [heading, ...lines]
+        }
+
+        const more = theme.fg("dim", "…")
+        return [heading, lines[0], lines[1], more]
       },
     }
   })
