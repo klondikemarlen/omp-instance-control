@@ -42,6 +42,16 @@ function complete(words) {
 
 for (const { condition, words, expected } of [
   {
+    condition: "a list query flag is requested",
+    words: ["ompi", "control", "list", "--q"],
+    expected: ["--query"],
+  },
+  {
+    condition: "a list query expression has been supplied",
+    words: ["ompi", "control", "list", "--query", "length(@)", "--"],
+    expected: ["--profile", "--json"],
+  },
+  {
     condition: "the resume action is typed",
     words: ["ompi", "control", "resu"],
     expected: ["resume"],

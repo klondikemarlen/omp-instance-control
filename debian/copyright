@@ -1,6 +1,10 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: omp-instance-control
 Source: https://github.com/klondikemarlen/omp-instance-control
+Comment: The ompi binary statically links github.com/jmespath/go-jmespath,
+ Copyright 2015 James Saryerwinnie, licensed under the Apache License,
+ Version 2.0. The full license text is available on Debian systems at
+ /usr/share/common-licenses/Apache-2.0.
 
 Files: *
 Copyright: 2026 Marlen

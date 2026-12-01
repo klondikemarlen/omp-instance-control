@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/jmespath/go-jmespath"
 	"github.com/klondikemarlen/omp-instance-control/cli"
 	"github.com/klondikemarlen/omp-instance-control/linux"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
@@ -18,7 +20,7 @@ var version = "dev"
 
 const controlHelp = `Usage:
   ompi control [help [COMMAND] | version]
-  ompi control list [--profile NAME] [--json]
+  ` + listUsage + `
   ompi control restart ID|all [--profile NAME] [--json] [--no-wait]
   ompi control resume PR_URL [--profile NAME]
   ompi control send [--profile NAME] [--json] ID MESSAGE
@@ -102,7 +104,7 @@ func runControl(args []string) (int, error) {
 		}
 		switch args[1] {
 		case "list":
-			fmt.Println("Usage: ompi control list [--profile NAME] [--json]")
+			fmt.Print(listHelp)
 		case "restart":
 			fmt.Println("Usage: ompi control restart ID|all [--profile NAME] [--json] [--no-wait]\n  ID may be a unique lowercase hexadecimal prefix.\n  Every target replaces its native ompi wrapper and OMP using the installed code.\n  Restarts inject zero model messages. OMP settles active work and typed instructions queued while busy before the session reopens for input.\n  Explicit exit suppresses relaunch.")
 		case "resume":
@@ -151,12 +153,12 @@ func runControl(args []string) (int, error) {
 	return runControlAction(args)
 }
 
-func splitControlArguments(args []string) ([]string, []string) {
+func splitControlArguments(args []string, valueOptions ...string) ([]string, []string) {
 	options := make([]string, 0, len(args))
 	positionals := make([]string, 0, 1)
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
-		if argument == "--profile" {
+		if argument == "--profile" || slices.Contains(valueOptions, argument) {
 			options = append(options, argument)
 			if index+1 < len(args) {
 				index++
@@ -209,6 +211,8 @@ func runControlAction(args []string) (int, error) {
 	var optionArgs, positionals []string
 	if action == "send" || action == "steer" {
 		optionArgs, positionals = splitLeadingSendOptions(args[1:])
+	} else if action == "list" {
+		optionArgs, positionals = splitControlArguments(args[1:], "--query", "-query")
 	} else {
 		optionArgs, positionals = splitControlArguments(args[1:])
 	}
@@ -216,6 +220,18 @@ func runControlAction(args []string) (int, error) {
 	flags.SetOutput(os.Stderr)
 	profile := flags.String("profile", "", "OMP profile")
 	jsonOutput := flags.Bool("json", false, "JSON output")
+	var listQuery *jmespath.JMESPath
+	if action == "list" {
+		flags.Func("query", "JMESPath expression; output is JSON", func(expression string) error {
+			if strings.TrimSpace(expression) == "" {
+				return errors.New("expected a non-empty JMESPath expression")
+			}
+
+			var err error
+			listQuery, err = jmespath.Compile(expression)
+			return err
+		})
+	}
 	var noWait bool
 	if action == "restart" {
 		flags.BoolVar(&noWait, "no-wait", false, "return after restart requests are accepted")
@@ -232,7 +248,7 @@ func runControlAction(args []string) (int, error) {
 	if *help {
 		switch action {
 		case "list":
-			fmt.Println("Usage: ompi control list [--profile NAME] [--json]")
+			fmt.Print(listHelp)
 		case "restart":
 			fmt.Println("Usage: ompi control restart ID|all [--profile NAME] [--json] [--no-wait]\n  ID may be a unique lowercase hexadecimal prefix.\n  Every target replaces its native ompi wrapper and OMP using the installed code.\n  Restarts inject zero model messages. OMP settles active work and typed instructions queued while busy before the session reopens for input.\n  Explicit exit suppresses relaunch.")
 		case "send", "steer":
@@ -289,6 +305,9 @@ func runControlAction(args []string) (int, error) {
 		rows, err := cli.ListInstances(transport)
 		if err != nil {
 			return 0, err
+		}
+		if listQuery != nil {
+			return printListQuery(os.Stdout, rows, listQuery)
 		}
 		return printRows(rows, *jsonOutput), nil
 	}

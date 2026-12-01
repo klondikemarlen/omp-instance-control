@@ -1,14 +1,30 @@
 #!/usr/bin/make -f
 
+export GOCACHE := $(CURDIR)/debian/build/cache
+export GOMODCACHE := $(CURDIR)/debian/build/modules
+export GOPROXY := off
+export GOSUMDB := off
+export GOTOOLCHAIN := local
+export GOWORK := off
+
+build_modfile := debian/build/go.mod
+go_module_flags := -mod=readonly -modfile=$(build_modfile)
+
+.DELETE_ON_ERROR:
+
 %:
 	dh $@
 
-override_dh_auto_build:
-	mkdir -p debian/build
-	CGO_ENABLED=0 GOCACHE=$(CURDIR)/debian/build/cache go build -trimpath -ldflags="-s -w -X main.version=4.0.0" -o debian/build/ompi ./cli/cmd/ompi
+override_dh_auto_build: $(build_modfile)
+	CGO_ENABLED=0 go build $(go_module_flags) -trimpath -ldflags="-s -w -X main.version=4.1.0" -o debian/build/ompi ./cli/cmd/ompi
 
-override_dh_auto_test:
-	OMPI_USAGE=0 GOCACHE=$(CURDIR)/debian/build/cache go test ./...
+override_dh_auto_test: $(build_modfile)
+	OMPI_USAGE=0 go test $(go_module_flags) ./...
+
+# Use the archive's Go source in package builds without changing go.mod.
+$(build_modfile): go.mod debian/rules
+	mkdir -p $(dir $@)
+	go mod edit -replace=github.com/jmespath/go-jmespath@v0.4.0=/usr/share/gocode/src/github.com/jmespath/go-jmespath -print go.mod > $@
 
 override_dh_auto_install:
 	install -D -m 0755 debian/build/ompi debian/omp-instance-control/usr/bin/ompi

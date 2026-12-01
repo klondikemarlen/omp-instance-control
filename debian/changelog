@@ -1,3 +1,9 @@
+omp-instance-control (4.1.0) resolute; urgency=medium
+
+  * Query peer discovery with built-in JMESPath.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Tue, 01 Dec 2026 10:35:59 -0700
+
 omp-instance-control (4.0.0) resolute; urgency=medium
 
   * Retire work claims. Use live titles in list and send by instance ID.

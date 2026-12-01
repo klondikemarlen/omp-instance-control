@@ -101,7 +101,7 @@ _ompi_control_completion()
         used[$name]=1
         case $name in
             --help|--version) return 0 ;;
-            --profile|--instance|--from)
+            --profile|--instance|--from|--query)
                 if [[ $token == *=* ]]; then
                     [[ $name == --profile ]] && profile_arguments=(--profile "${token#*=}")
                     continue
@@ -127,6 +127,7 @@ _ompi_control_completion()
     done
 
     local options='--profile --json' operation=${positionals[0]} needs_argument=false
+    [[ $action == list ]] && options+=' --query'
     if [[ $action == restart ]]; then
         options+=' --no-wait'
         (( ${#positionals[@]} > 1 )) && return 0
@@ -156,7 +157,7 @@ _ompi_control_completion()
         --from) selector=from ;;
     esac
     case $cur in
-        --profile=*|--instance=*) return 0 ;;
+        --profile=*|--instance=*|--query=*) return 0 ;;
         --from=*) selector=from; selector_prefix='--from=' ;;
     esac
     if [[ $action == restore && $needs_argument == true && ${#positionals[@]} == 1 ]]; then
