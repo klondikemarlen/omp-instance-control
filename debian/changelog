@@ -1,3 +1,9 @@
+omp-instance-control (4.2.0) resolute; urgency=medium
+
+  * Group restart progress by working directory and compact peer messages.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Tue, 01 Dec 2026 13:43:47 -0700
+
 omp-instance-control (4.1.0) resolute; urgency=medium
 
   * Query peer discovery with built-in JMESPath.
