@@ -108,3 +108,15 @@ func TestResumeRequiresOneCanonicalGitHubPullRequestURL(t *testing.T) {
 		})
 	}
 }
+
+func TestControlRejectsRetiredWorkCommand(t *testing.T) {
+	for _, args := range [][]string{
+		{"work", "list"},
+		{"work", "--help"},
+		{"help", "work"},
+	} {
+		if _, err := runControl(args); !errors.Is(err, errUsage) {
+			t.Errorf("ompi control %v returned %v; want a usage error", args, err)
+		}
+	}
+}

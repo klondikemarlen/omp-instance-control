@@ -34,7 +34,6 @@ test("when no countable command is dispatched with opt-in, slash creates no usag
   await ui.command.handler("help restore", ctx)
   assert.doesNotMatch(ui.notifications.at(-1).message, /import-legacy/)
   await ui.command.handler("version", ctx)
-  await ui.command.handler("work list --help", ctx)
   await ui.command.handler("list invalid", ctx)
   await ui.command.handler("restore import-legacy", ctx)
   // Assert
@@ -51,7 +50,6 @@ test("when plain OMP dispatches commands, only fixed categories accumulate in it
   const fixture = await createFixture()
   t.after(() => fixture.close())
   process.env.OMPI_USAGE = "1"
-  process.env.PATH = path.join(fixture.root, "without ompi")
   const ctx = createContext(fixture.cwd)
   const ui = createCommand(ctx)
   const invokedScope = getScope({ cwd: fixture.cwd })
@@ -70,10 +68,7 @@ test("when plain OMP dispatches commands, only fixed categories accumulate in it
     "take-over",
     "send abcd sensitive-message",
     "steer abcd another-message",
-    "work list",
-    "work find https://github.com/owner/project/issues/17 --profile other",
     "resume https://github.com/owner/project/pull/17",
-    "work clear",
     "restore private-name",
     "restore",
     "restore name private-name",
@@ -112,9 +107,6 @@ test("when plain OMP dispatches commands, only fixed categories accumulate in it
     "send",
     "steer",
     "take-over",
-    "work.clear",
-    "work.find",
-    "work.list",
     "work.resume",
   ]
   const files = await readdir(directory)

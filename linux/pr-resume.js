@@ -18,11 +18,10 @@ const ASSISTANT_ROLE = Buffer.from('"assistant"')
 const GITHUB_CLI = Buffer.from("gh")
 const OPAQUE_TRANSFER = Symbol("oversized transfer record")
 const TITLE_SLOT_BYTES = 256
-const CLAIM_EVIDENCE = "Explicit work claim"
 const CREATE_EVIDENCE = "Created this pull request"
 
-export async function findResumeCandidates(scope, url, claims = [], cwd = process.cwd()) {
-  const lookup = createLookup(scope, url, claims, cwd)
+export async function findResumeCandidates(scope, url, cwd = process.cwd()) {
+  const lookup = createLookup(scope, url, cwd)
   if (!lookup) {
     return []
   }
@@ -55,8 +54,8 @@ export async function findResumeCandidates(scope, url, claims = [], cwd = proces
   })
 }
 
-export async function revalidateResumeCandidate(scope, url, claims, candidate) {
-  const lookup = createLookup(scope, url, claims, candidate?.cwd)
+export async function revalidateResumeCandidate(scope, url, candidate, cwd) {
+  const lookup = createLookup(scope, url, cwd)
   if (!lookup || !isAbsolutePath(candidate?.sessionFile)) {
     return null
   }
@@ -81,7 +80,7 @@ export async function revalidateResumeCandidate(scope, url, claims, candidate) {
   return null
 }
 
-function createLookup(scope, url, claims, cwd) {
+function createLookup(scope, url, cwd) {
   const canonicalURL = normalizePRResumeURL(url)
   if (
     !isAbsolutePath(scope?.agentDir) ||
@@ -92,22 +91,10 @@ function createLookup(scope, url, claims, cwd) {
     return null
   }
 
-  const claimIdsByFile = new Map()
-  for (const claim of claims ?? []) {
-    if (
-      claim?.version === 1 &&
-      claim.scope === scope.id &&
-      normalizePRResumeURL(claim.url) === canonicalURL &&
-      typeof claim.sessionFile === "string"
-    ) {
-      claimIdsByFile.set(claim.sessionFile, claim.sessionId)
-    }
-  }
   return {
     sessionsRoot: path.join(scope.agentDir, "sessions"),
     url: canonicalURL,
     cwd,
-    claimIdsByFile,
   }
 }
 
@@ -215,7 +202,6 @@ async function inspectTranscript(lookup, directory, bucket, name) {
   }
 
   const sessionFile = path.join(lookup.sessionsRoot, bucket, name)
-  const isClaimed = lookup.claimIdsByFile.get(sessionFile) === sessionId
   let transcript
   try {
     transcript = await open(descriptorPath(directory, name), TRANSCRIPT_FLAGS)
@@ -244,16 +230,12 @@ async function inspectTranscript(lookup, directory, bucket, name) {
       return null
     }
 
-    // The host cannot switch across working directories. An explicit claim
-    // may still identify one for the caller to explain without searching it.
-    if (
-      !isClaimed &&
-      (header.cwd !== lookup.cwd || header.parentSession || header.continuationOf)
-    ) {
+    // The host can reopen only original sessions in the current directory.
+    if (header.cwd !== lookup.cwd || header.parentSession || header.continuationOf) {
       return null
     }
 
-    const evidence = await findEvidence(lines, lookup.url, header, isClaimed)
+    const evidence = await findEvidence(lines, lookup.url, header)
     if (!evidence) {
       return null
     }
@@ -363,9 +345,9 @@ async function* readLines(file, size) {
   if (carried > 0 && !oversized) yield record.subarray(0, carried)
 }
 
-async function findEvidence(lines, url, header, isClaimed) {
+async function findEvidence(lines, url, header) {
   const isLegacy = header.version === undefined || header.version === 1
-  let evidence = isClaimed ? CLAIM_EVIDENCE : null
+  let evidence = null
   let latestTransfer
   const calls = new Set()
   let assistantEntryId

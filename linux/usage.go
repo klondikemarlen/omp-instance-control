@@ -21,11 +21,7 @@ var usageFeatures = [...]string{
 	"cleanup",
 	"recover",
 	"take-over",
-	"work.list",
-	"work.find",
 	"work.resume",
-	"work.set",
-	"work.clear",
 	"restore.select",
 	"restore.save",
 	"restore.name",
@@ -35,6 +31,14 @@ var usageFeatures = [...]string{
 	"restore.history",
 	"restore.from",
 	"restore.export",
+}
+
+// Retired counters remain reportable without accepting new events for them.
+var retiredUsageFeatures = [...]string{
+	"work.list",
+	"work.find",
+	"work.set",
+	"work.clear",
 }
 
 // UsageCount is the aggregate for one surface and fixed feature.
@@ -83,21 +87,23 @@ func ReadUsage(scope protocol.Scope) ([]UsageCount, error) {
 	defer syscall.Close(dir)
 
 	for _, surface := range [...]string{"cli", "slash"} {
-		for _, feature := range usageFeatures {
-			file, size, err := openUsageCounter(dir, surface+"."+feature, syscall.O_RDONLY)
-			if errors.Is(err, syscall.ENOENT) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			_ = syscall.Close(file)
-			if size > 0 {
-				counts = append(counts, UsageCount{
-					Surface: surface,
-					Feature: feature,
-					Count:   size,
-				})
+		for _, features := range [...][]string{usageFeatures[:], retiredUsageFeatures[:]} {
+			for _, feature := range features {
+				file, size, err := openUsageCounter(dir, surface+"."+feature, syscall.O_RDONLY)
+				if errors.Is(err, syscall.ENOENT) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				_ = syscall.Close(file)
+				if size > 0 {
+					counts = append(counts, UsageCount{
+						Surface: surface,
+						Feature: feature,
+						Count:   size,
+					})
+				}
 			}
 		}
 	}
