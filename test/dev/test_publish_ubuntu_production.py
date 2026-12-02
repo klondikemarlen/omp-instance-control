@@ -369,6 +369,33 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assertFalse(self.verifier_calls.exists())
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_non_phony_test_recipe_failure_stops_publication_when_test_directory_exists(self):
+        self.git("switch", "--quiet", "main")
+        self.write_changelog(VERSION)
+        (self.checkout / "go.mod").write_text("module example.org/release-fixture\n")
+        (self.checkout / "test").mkdir()
+        (self.checkout / "test/fail.sh").write_text("echo 'release regression failed' >&2\nexit 73\n")
+        (self.checkout / "Makefile").write_text("test:\n\t@sh test/fail.sh\n")
+        self.git("add", "debian/changelog", "go.mod", "Makefile", "test/fail.sh")
+        self.git("commit", "--quiet", "-m", "Select a release with a failing non-phony test")
+        self.git("push", "--quiet", str(self.upstream), "main")
+
+        # Run the real source builder directly rather than starting Docker inside the test.
+        dev = self.checkout / "dev"
+        shutil.copy2(SCRIPT.parents[1] / "dev/prepare-ubuntu-source.py", dev)
+        (dev / "prepare-publish-source").write_text(
+            'exec python3 "$(dirname "$0")/prepare-ubuntu-source.py" "$3" "$1" "$2"\n'
+        )
+        # The builder's private HOME must not require a user's Go version manager.
+        go_root = subprocess.check_output(["go", "env", "GOROOT"], text=True).strip()
+        self.environment["PATH"] = f"{go_root}/bin{os.pathsep}{self.environment['PATH']}"
+
+        result = self.publish()
+
+        self.assertIn("release regression failed", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+
     def test_refuses_an_invalid_explicit_sha_before_running_git(self):
         git_trace = self.fixture / "git-trace"
         self.environment["GIT_TRACE"] = str(git_trace)
