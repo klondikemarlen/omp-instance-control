@@ -255,9 +255,17 @@ export function isFreshPRResumeSession(manager) {
     return false
   }
 
-  // Only host startup selector metadata may exist before the first submission.
+  // A fresh host may record startup selectors and a data-free activation marker.
   const entries = manager.getEntries?.()
-  return Array.isArray(entries) && entries.every(({ type }) => STARTUP_SELECTOR_ENTRIES.has(type))
+  return Array.isArray(entries) && entries.every(isStartupEntry)
+}
+
+function isStartupEntry({ type, customType, data }) {
+  if (type === "custom") {
+    return customType === "session_activation" && data === undefined
+  }
+
+  return STARTUP_SELECTOR_ENTRIES.has(type)
 }
 
 function sessionIdentity(ctx) {

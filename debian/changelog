@@ -1,3 +1,9 @@
+omp-instance-control (4.2.3) resolute; urgency=medium
+
+  * Recognize fresh shell PR resume sessions on OMP 19.4.1.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Wed, 02 Dec 2026 10:09:15 -0700
+
 omp-instance-control (4.2.2) resolute; urgency=medium
 
   * Keep a prepared PR resume available after a refused restart.
