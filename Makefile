@@ -10,6 +10,7 @@ build:
 test:
 	OMPI_USAGE=0 $(GO) test ./...
 	OMPI_USAGE=0 node --test
+	python3 test/dev/test_publish_ubuntu_production.py
 
 clean:
 	rm -rf dist

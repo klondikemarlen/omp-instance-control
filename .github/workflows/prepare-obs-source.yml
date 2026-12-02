@@ -21,7 +21,7 @@ jobs:
       - name: Install Test and Debian Source Tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bash-completion dpkg-dev make xz-utils
+          sudo apt-get install --yes --no-install-recommends bash-completion dpkg-dev jq make xz-utils
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
