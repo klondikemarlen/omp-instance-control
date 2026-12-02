@@ -310,6 +310,8 @@ asdf install
 
 These pins do not change your home defaults. You also need Node.js 22.13+ and RuboCop 1.92+; `npm ci` installs the JavaScript lint dependencies from `package-lock.json`. Without asdf, put the pinned tool versions on `PATH` yourself.
 
+`npm test` also runs the publisher regression tests on Linux. They use Python 3.11+, `jq`, `flock`, and Debian's `dpkg` and `dpkg-parsechangelog`. They exercise the publish command with local stand-ins for GitHub and OBS; no account or upload is needed.
+
 ```bash
 npm ci
 npm run build
