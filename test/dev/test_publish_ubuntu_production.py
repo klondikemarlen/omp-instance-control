@@ -55,12 +55,21 @@ if client.name == "git":
     sys.exit()
 
 if client.name == "gh":
-    if args == [
+    workflow_api = [
         "api", "--hostname", "github.com", "--method", "GET",
         f"repos/{repo}/actions/workflows/prepare-obs-source.yml/runs",
-        "-f", "branch=main", "-f", "event=push", "-f", f"head_sha={sha}", "-f", "status=success",
-    ]:
-        print((fixture / "workflow-runs.json").read_text())
+    ]
+    if args[:len(workflow_api)] == workflow_api:
+        query = args[len(workflow_api):]
+        if query == ["-f", "branch=main", "-f", "event=push", "-f", f"head_sha={sha}", "-f", "status=success"]:
+            response = fixture / "workflow-runs.json"
+        else:
+            assert query[:-1] == ["-f", "per_page=100", "-f"], args
+            assert query[-1] in ("page=1", "page=2", "page=3"), args
+            response = fixture / query[-1]
+            if (fixture / "workflow-list-error").exists():
+                sys.exit("HTTP 503: workflow list unavailable")
+        print(response.read_text())
         sys.exit()
 
     assert args[:-1] == [
@@ -219,7 +228,7 @@ class ProductionPublicationTest(unittest.TestCase):
             else:
                 file.write_bytes(contents)
 
-    def set_workflow_run(self, **overrides):
+    def workflow_run(self, **overrides):
         repository = {
             "full_name": f"klondikemarlen/{PACKAGE}",
         }
@@ -236,8 +245,11 @@ class ProductionPublicationTest(unittest.TestCase):
             "conclusion": "success",
         }
         run.update(overrides)
+        return run
+
+    def set_workflow_run(self, **overrides):
         (self.fixture / "workflow-runs.json").write_text(json.dumps({
-            "workflow_runs": [run],
+            "workflow_runs": [self.workflow_run(**overrides)],
         }))
 
     def publish(self, *, commit=SOURCE_SHA, user_input=""):
@@ -366,6 +378,64 @@ class ProductionPublicationTest(unittest.TestCase):
         self.assertFalse((self.fixture / "osc-calls").exists())
         self.assertFalse(self.verifier_calls.exists())
         self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def set_empty_run_search(self):
+        (self.fixture / "workflow-runs.json").write_text('{"workflow_runs": []}')
+
+    def set_run_page(self, page, runs):
+        (self.fixture / f"page={page}").write_text(json.dumps({
+            "workflow_runs": runs,
+        }))
+
+    def test_empty_search_can_publish_the_exact_run_from_a_later_page(self):
+        self.set_empty_run_search()
+        self.set_run_page(1, [self.workflow_run(id=i, head_sha="b" * 40) for i in range(200, 300)])
+        self.set_run_page(2, [
+            self.workflow_run(id=93, conclusion="failure"),
+            self.workflow_run(id=92, event="pull_request"),
+            self.workflow_run(),
+        ])
+
+        result = self.publish()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.verifier_calls.read_text().splitlines(), [
+            self.verifier_arguments("3", "3" * 32),
+        ])
+
+    def test_empty_search_with_only_another_commit_never_contacts_obs(self):
+        self.set_empty_run_search()
+        self.set_run_page(1, [self.workflow_run(head_sha="b" * 40)])
+
+        result = self.publish()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No successful Ubuntu source test run on main", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+
+    def test_run_list_error_is_not_treated_as_a_missing_run(self):
+        self.set_empty_run_search()
+        (self.fixture / "workflow-list-error").touch()
+
+        result = self.publish()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not read GitHub's test runs", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
+
+    def test_missing_commit_in_three_full_pages_refuses_publication(self):
+        self.set_empty_run_search()
+        for page in range(1, 4):
+            self.set_run_page(page, [
+                self.workflow_run(id=400 - 100 * (page - 1) - i, head_sha="b" * 40)
+                for i in range(100)
+            ])
+
+        result = self.publish()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No successful Ubuntu source test run on main", result.stderr)
+        self.assertFalse((self.fixture / "osc-calls").exists())
 
     def test_unrelated_or_unsuccessful_runs_cannot_supply_the_artifact(self):
         invalid_fields = {
