@@ -8,6 +8,8 @@ RUN apt-get update --error-on=any \
         git \
         golang-github-jmespath-go-jmespath-dev \
         golang-go \
+        gpg \
+        gpgv \
         jq \
         libc6-dev \
         make \
