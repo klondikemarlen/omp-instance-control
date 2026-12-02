@@ -1,3 +1,9 @@
+omp-instance-control (4.2.2) resolute; urgency=medium
+
+  * Keep a prepared PR resume available after a refused restart.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Wed, 02 Dec 2026 09:31:13 -0700
+
 omp-instance-control (4.2.1) resolute; urgency=medium
 
   * Keep visible restart sessions grouped when the terminal is short.

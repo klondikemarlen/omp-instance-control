@@ -154,9 +154,13 @@ function terminalIdentity(state, ctx) {
 }
 
 function isLaunchSource(state, ctx) {
-  const { origin } = state
+  const { launchOrigin } = state
   const { sessionId, sessionFile, cwd } = terminalIdentity(state, ctx)
-  return sessionId === origin.sessionId && sessionFile === origin.sessionFile && cwd === origin.cwd
+  return (
+    sessionId === launchOrigin.sessionId &&
+    sessionFile === launchOrigin.sessionFile &&
+    cwd === launchOrigin.cwd
+  )
 }
 
 function hasDraftAccess(ctx) {

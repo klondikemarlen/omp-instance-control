@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.2 - 2026-12-02
+
+- If a restart is refused while a shell PR resume is waiting in the editor, pressing Enter still opens the conversation picker.
+
 ## 4.2.1 - 2026-12-01
 
 - Short terminals reserve space for pending restarts without splitting directory groups.
