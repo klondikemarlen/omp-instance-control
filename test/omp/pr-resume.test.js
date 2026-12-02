@@ -80,7 +80,7 @@ async function writeJournal(directory, sessionId, cwd, { createdPullRequest = fa
 
 async function createResumeFixture(
   t,
-  { freshStart = false, sourceCreatedPullRequest = false, targetCwd } = {}
+  { freshStart = false, startupEntries = [], sourceCreatedPullRequest = false, targetCwd } = {}
 ) {
   const fixture = await createFixture()
   t.after(fixture.close)
@@ -143,7 +143,7 @@ async function createResumeFixture(
     }
 
     getEntries() {
-      return this.isSessionOnDisk() ? [active.leaf] : []
+      return this.isSessionOnDisk() ? [active.leaf] : startupEntries
     }
 
     getLeafId() {
@@ -599,6 +599,18 @@ test("when a wrapper restart is refused, the prepared shell draft still opens th
   // Arrange
   const fixture = await createResumeFixture(t, {
     freshStart: true,
+    startupEntries: [
+      {
+        type: "model_change",
+      },
+      {
+        type: "thinking_level_change",
+      },
+      {
+        type: "custom",
+        customType: "session_activation",
+      },
+    ],
   })
   const { ctx, runtime, target, picks, confirms, switches } = fixture
   const { launch } = runtime
@@ -680,6 +692,74 @@ test("when the prepared shell draft is submitted from a different conversation, 
     result.message,
     "Shell PR resume can only switch the fresh conversation that opened here."
   )
+})
+
+for (const [label, entry] of [
+  [
+    "an extension entry",
+    {
+      type: "custom",
+      customType: "extension-state",
+    },
+  ],
+  [
+    "an activation with data",
+    {
+      type: "custom",
+      customType: "session_activation",
+      data: 1,
+    },
+  ],
+  [
+    "a custom message",
+    {
+      type: "custom_message",
+      customType: "session_activation",
+    },
+  ],
+  [
+    "a conversation message",
+    {
+      type: "message",
+      message: {
+        role: "user",
+        content: "Keep this work",
+      },
+    },
+  ],
+]) {
+  test(`when a new session contains ${label}, shell PR resume leaves the editor empty`, async (t) => {
+    const { prResume, runtime, ctx, resultPath } = await createResumeFixture(t, {
+      freshStart: true,
+      startupEntries: [entry],
+    })
+
+    await prResume.prepareLaunch(runtime, ctx, runtime.launch.scope)
+
+    assert.equal(ctx.ui.getEditorText(), "")
+    const result = JSON.parse(await readFile(resultPath, "utf8"))
+    assert.equal(result.status, "refused")
+    assert.equal(result.message, "Shell PR resume requires a fresh local OMP conversation.")
+  })
+}
+
+test("when the source is already on disk, an activation marker does not qualify it for shell PR resume", async (t) => {
+  const { prResume, runtime, ctx, resultPath } = await createResumeFixture(t)
+  runtime.launch.prResume = {
+    url: URL,
+    cwd: ctx.cwd,
+  }
+  ctx.sessionManager.getEntries = () => [
+    {
+      type: "custom",
+      customType: "session_activation",
+    },
+  ]
+
+  await prResume.prepareLaunch(runtime, ctx, runtime.launch.scope)
+
+  assert.equal(ctx.ui.getEditorText(), "")
+  assert.equal(JSON.parse(await readFile(resultPath, "utf8")).status, "refused")
 })
 
 test("when OMP's editor holds a draft at startup, shell PR resume leaves it untouched", async (t) => {
