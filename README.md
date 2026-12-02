@@ -310,7 +310,7 @@ asdf install
 
 These pins do not change your home defaults. You also need Node.js 22.13+ and RuboCop 1.92+; `npm ci` installs the JavaScript lint dependencies from `package-lock.json`. Without asdf, put the pinned tool versions on `PATH` yourself.
 
-`npm test` also runs the publisher regression tests on Linux. They use Python 3.11+, `flock`, and Debian's `dpkg` and `dpkg-parsechangelog`. They exercise the publish command with an isolated source builder fixture and a stand-in for OBS; no account or upload is needed.
+`npm test` also runs the publisher regression tests on Linux. They use Python 3.11+, `flock`, GnuPG (`gpg` and `gpgv`), and Debian's `dpkg` and `dpkg-parsechangelog`. They exercise the publish command with an isolated source builder fixture and a stand-in for OBS; no account or upload is needed.
 
 ```bash
 npm ci
@@ -338,7 +338,7 @@ From an up-to-date checkout of the reviewed release on `main`, run:
 
 This is the production approval. The command selects the checkout’s `HEAD`, checks that it is on the first-parent history of upstream `main`, then uses a clean local Ubuntu 26.04 amd64 container to test and package that commit. Uncommitted files are not release inputs. GitHub Actions still tests `main` independently; publishing does not wait for a run, download an artifact, or require `gh`.
 
-The workstation needs Docker with Linux amd64 support, Git, the Debian package tools, Python 3.11+, GnuPG (`gpg` and `gpgv`), and an `osc` login with write access to the production project at `https://api.opensuse.org`. The first build needs network access for the builder dependencies. OBS credentials stay on the workstation. After local tests and source checks pass, the command submits the unsigned Debian sources, waits for OBS to build the `.deb`, and verifies the signed APT download. No manual signing step is needed.
+The workstation needs Docker with Linux amd64 support, Git, the Debian package tools, Python 3.11+, GnuPG (`gpg` and `gpgv`), and an `osc` login with write access to the production project at `https://api.opensuse.org`. Before building or contacting OBS, the command checks `gpgv` and loads the checkout’s public archive key. The first build needs network access for the builder dependencies. OBS credentials stay on the workstation. After local tests and source checks pass, the command submits unsigned Debian sources, waits for OBS to build the `.deb`, and verifies the signed APT download with that same key. There is no `dev sign` step.
 
 For a new release, merge a new Debian package version first; the publisher never chooses or increments a version. To retry the same release, use `./bin/publish <full-commit-sha>` from the current checkout. Identical sources already in OBS are verified without another upload; changed bytes for an existing version are refused. See the [release diagram](_Design/Ubuntu-Release.md).
 
