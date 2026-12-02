@@ -33,6 +33,11 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+verifier=$root/dev/verify-ubuntu-publication.py
+keyring=$scratch/archive.gpg
+python3 "$verifier" prepare-keyring "$keyring" ||
+  fail 'Cannot verify APT releases on this workstation. Nothing was submitted to OBS.'
+
 # Use isolated refs so a local branch or concurrent local fetch cannot supply provenance.
 git init --bare --quiet "$scratch/repository"
 release_git() { git -C "$scratch/repository" "$@"; }
@@ -166,5 +171,5 @@ current=$(run_osc api "$source?rev=latest" | source_identity)
 
 printf '%s: %s (%s) at OBS revision %s (%s).\n' "$result" "$version" "$source_sha" "$revision" "$srcmd5"
 printf 'Verifying the signed Ubuntu APT package from that revision; this may take several minutes.\n'
-python3 "$root/dev/verify-ubuntu-publication.py" "$version" "$dsc_hash" "$tar_hash" "$revision" "$srcmd5" ||
+python3 "$verifier" verify "$keyring" "$version" "$dsc_hash" "$tar_hash" "$revision" "$srcmd5" ||
   fail "Ubuntu APT publication was not verified. Rerun ./bin/publish $source_sha to recheck the same source without replacing it."

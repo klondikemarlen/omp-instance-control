@@ -7,7 +7,6 @@ import re
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
@@ -165,7 +164,8 @@ def single_paragraph(data, name):
     return paragraphs[0]
 
 
-def prepare_keyring(directory):
+def prepare_keyring(keyring):
+    subprocess.run(["gpgv", "--version"], stdout=subprocess.DEVNULL, check=True, timeout=15)
     source = single_paragraph(SOURCE_FILE.read_bytes(), SOURCE_FILE.name)
     if source.get("uris") != ARCHIVE:
         raise SystemExit(f"{SOURCE_FILE.name} does not identify the canonical Ubuntu archive.")
@@ -178,14 +178,18 @@ def prepare_keyring(directory):
     ):
         raise SystemExit(f"{SOURCE_FILE.name} has no embedded archive key.")
     key = "\n".join("" if line == "." else line for line in key_lines) + "\n"
-    keyring = directory / "archive.gpg"
-    subprocess.run(
-        ["gpg", "--batch", "--no-options", "--homedir", str(directory), "--dearmor", "--output", str(keyring)],
-        input=key.encode(),
-        check=True,
-        timeout=15,
-    )
-    return keyring
+    # Export parsed public keys, not just decoded ASCII armor.
+    with keyring.open("xb") as output:
+        subprocess.run(
+            ["gpg", "--batch", "--no-options", "--no-autostart", "--homedir", str(keyring.parent),
+             "--import-options", "import-export", "--import"],
+            input=key.encode(),
+            stdout=output,
+            check=True,
+            timeout=15,
+        )
+        if output.tell() == 0:
+            raise SystemExit(f"{SOURCE_FILE.name} contains no usable public archive key.")
 
 
 def release_date(value):
@@ -329,12 +333,21 @@ def verify(version, expected, keyring, revision, source_id):
 
 def main():
     parser = argparse.ArgumentParser(description="Verify the exact signed Ubuntu package published by production OBS.")
-    parser.add_argument("version")
-    parser.add_argument("dsc_sha256", metavar="DSC_SHA256")
-    parser.add_argument("tar_sha256", metavar="TAR_SHA256")
-    parser.add_argument("revision")
-    parser.add_argument("srcmd5")
+    commands = parser.add_subparsers(dest="command", required=True)
+    prepare = commands.add_parser("prepare-keyring", help="Check local tools and load the archive key before publishing")
+    prepare.add_argument("keyring", type=Path)
+    publication = commands.add_parser("verify", help="Check the published package against the prepared archive key")
+    publication.add_argument("keyring", type=Path)
+    publication.add_argument("version")
+    publication.add_argument("dsc_sha256", metavar="DSC_SHA256")
+    publication.add_argument("tar_sha256", metavar="TAR_SHA256")
+    publication.add_argument("revision")
+    publication.add_argument("srcmd5")
     args = parser.parse_args()
+    if args.command == "prepare-keyring":
+        prepare_keyring(args.keyring)
+        return
+
     if not re.fullmatch(r"[1-9][0-9]*", args.revision) or not SRCMD5.fullmatch(args.srcmd5):
         parser.error("expected the submitted OBS revision and srcmd5")
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version):
@@ -346,13 +359,11 @@ def main():
         f"{PACKAGE}_{args.version}.dsc": args.dsc_sha256,
         f"{PACKAGE}_{args.version}.tar.xz": args.tar_sha256,
     }
-    try:
-        with tempfile.TemporaryDirectory(prefix="ompi-apt-verify-") as scratch:
-            keyring = prepare_keyring(Path(scratch))
-            verify(args.version, expected, keyring, args.revision, args.srcmd5)
-    except (ET.ParseError, OSError, subprocess.SubprocessError, ValueError) as error:
-        raise SystemExit(f"Could not verify production Ubuntu publication: {error}") from None
+    verify(args.version, expected, args.keyring, args.revision, args.srcmd5)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ET.ParseError, OSError, subprocess.SubprocessError, ValueError) as error:
+        raise SystemExit(f"Could not verify production Ubuntu publication: {error}") from None

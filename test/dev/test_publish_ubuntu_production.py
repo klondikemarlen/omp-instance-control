@@ -113,12 +113,19 @@ VERIFIER = """
 import sys
 from pathlib import Path
 
-fixture = Path(__file__).resolve().parents[2]
-with (fixture / "signed-verifier-calls").open("a") as calls:
-    print(*sys.argv[1:], file=calls)
-verification_error = fixture / "signed-verification-error"
-if verification_error.exists():
-    sys.exit(verification_error.read_text())
+import release_verifier
+
+def verify(version, expected, keyring, revision, source_id):
+    fixture = Path(__file__).resolve().parents[2]
+    assert keyring.stat().st_size > 0
+    with (fixture / "signed-verifier-calls").open("a") as calls:
+        print(version, *expected.values(), revision, source_id, file=calls)
+    verification_error = fixture / "signed-verification-error"
+    if verification_error.exists():
+        sys.exit(verification_error.read_text())
+
+release_verifier.verify = verify
+release_verifier.main()
 """
 
 
@@ -150,6 +157,8 @@ class ProductionPublicationTest(unittest.TestCase):
         dev = self.checkout / "dev"
         dev.mkdir()
         (dev / "prepare-publish-source").write_text(PREPARER)
+        shutil.copy2(SCRIPT.parents[1] / "dev/verify-ubuntu-publication.py", dev / "release_verifier.py")
+        shutil.copy2(SCRIPT.parents[1] / f"{PACKAGE}.sources", self.checkout)
         (dev / "verify-ubuntu-publication.py").write_text(VERIFIER)
         self.preparation_calls = self.fixture / "preparation-calls"
         self.verifier_calls = self.fixture / "signed-verifier-calls"
@@ -251,6 +260,38 @@ class ProductionPublicationTest(unittest.TestCase):
     def verifier_arguments(self, revision, srcmd5):
         hashes = [hashlib.sha256(contents).hexdigest() for contents in self.tested.values()]
         return f"{VERSION} {' '.join(hashes)} {revision} {srcmd5}"
+
+    def test_missing_gpgv_stops_before_build_or_obs(self):
+        tools = self.fixture / "bin"
+        for tool in ("bash", "dirname", "git", "mkdir", "flock", "mktemp", "rm", "python3"):
+            (tools / tool).symlink_to(shutil.which(tool))
+        self.environment["PATH"] = str(tools)
+        result = self.publish(commit=self.release_sha)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("gpgv", result.stderr)
+        self.assertFalse(self.preparation_calls.exists())
+        self.assertFalse((self.fixture / "osc-calls").exists())
+
+    def test_missing_archive_key_stops_before_build_or_obs(self):
+        (self.checkout / f"{PACKAGE}.sources").unlink()
+        result = self.publish()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{PACKAGE}.sources", result.stderr)
+        self.assertFalse(self.preparation_calls.exists())
+        self.assertFalse((self.fixture / "osc-calls").exists())
+
+    def test_invalid_armored_key_stops_before_build_or_obs(self):
+        source = self.checkout / f"{PACKAGE}.sources"
+        fields = source.read_text().split("-----BEGIN PGP PUBLIC KEY BLOCK-----")[0]
+        source.write_text(fields + "-----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n YWJj\n -----END PGP PUBLIC KEY BLOCK-----\n")
+        result = self.publish()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Nothing was submitted to OBS", result.stderr)
+        self.assertFalse(self.preparation_calls.exists())
+        self.assertFalse((self.fixture / "osc-calls").exists())
 
     def test_default_checkout_head_is_prepared_and_published_exactly_once(self):
         result = self.publish()
