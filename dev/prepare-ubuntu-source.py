@@ -37,7 +37,7 @@ def test_source(workspace):
 
     test_environment = os.environ.copy()
     test_environment["GOFLAGS"] = f"-mod=readonly -modfile={modfile}"
-    subprocess.run(["make", "test"], env=test_environment, check=True)
+    subprocess.run(["make", "--always-make", "test"], env=test_environment, check=True)
 
 
 def prepare_sources(source_sha, artifact):
