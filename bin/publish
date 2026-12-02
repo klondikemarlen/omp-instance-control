@@ -36,19 +36,39 @@ version=$(release_git show "$source_sha:debian/changelog" | dpkg-parsechangelog 
 dsc=${package}_$version.dsc
 tarball=${package}_$version.tar.xz
 
-workflow_runs=$(gh api --hostname github.com --method GET "repos/$repository/actions/workflows/$workflow/runs" \
-  -f branch=main -f event=push -f head_sha="$source_sha" -f status=success) ||
-  fail "Could not read GitHub's test runs for $source_sha."
-tested_run=$(jq -er --arg repository "$repository" --arg path ".github/workflows/$workflow" --arg commit "$source_sha" '
-  def positive_integer: type == "number" and floor == . and . > 0;
-  [.workflow_runs[] | select(
-    .repository.full_name == $repository and .head_repository.full_name == $repository and
-    .path == $path and .event == "push" and .head_branch == "main" and .head_sha == $commit and
-    .status == "completed" and .conclusion == "success" and
-    (.id | positive_integer) and (.run_attempt | positive_integer)
-  )] | max_by(.id) | select(. != null) | "\(.id) \(.run_attempt)"
-' <<<"$workflow_runs") ||
-  fail "No successful Ubuntu source test run on main for $source_sha."
+list_workflow_runs() {
+  gh api --hostname github.com --method GET "repos/$repository/actions/workflows/$workflow/runs" "$@" ||
+    fail "Could not read GitHub's test runs for $source_sha."
+}
+
+select_tested_run() {
+  jq -r --arg repository "$repository" --arg path ".github/workflows/$workflow" --arg commit "$source_sha" '
+    def positive_integer: type == "number" and floor == . and . > 0;
+    [.workflow_runs[] | select(
+      .repository.full_name == $repository and .head_repository.full_name == $repository and
+      .path == $path and .event == "push" and .head_branch == "main" and .head_sha == $commit and
+      .status == "completed" and .conclusion == "success" and
+      (.id | positive_integer) and (.run_attempt | positive_integer)
+    )] | max_by(.id) | select(. != null) | "\(.id) \(.run_attempt)"
+  '
+}
+
+workflow_runs=$(list_workflow_runs -f branch=main -f event=push -f head_sha="$source_sha" -f status=success)
+if jq -e '.workflow_runs == []' >/dev/null <<<"$workflow_runs"; then
+  # A completed run can appear in the workflow list before GitHub indexes the commit.
+  for page in 1 2 3; do
+    workflow_runs=$(list_workflow_runs -f per_page=100 -f page="$page")
+    tested_run=$(select_tested_run <<<"$workflow_runs")
+    [[ -n $tested_run ]] && break
+    if jq -e '.workflow_runs | length < 100' >/dev/null <<<"$workflow_runs"; then
+      break
+    fi
+  done
+else
+  tested_run=$(select_tested_run <<<"$workflow_runs")
+fi
+
+[[ -n $tested_run ]] || fail "No successful Ubuntu source test run on main for $source_sha."
 read -r run_id run_attempt <<<"$tested_run"
 
 mkdir "$scratch/release"
