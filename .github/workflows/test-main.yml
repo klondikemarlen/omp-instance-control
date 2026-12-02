@@ -1,4 +1,4 @@
-name: Test and Prepare Ubuntu Release Sources
+name: Test Main
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  prepare:
+  test:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -18,10 +18,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Install Test and Debian Source Tools
+      - name: Install Test Tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bash-completion dpkg-dev jq make xz-utils
+          sudo apt-get install --yes --no-install-recommends bash-completion dpkg-dev make
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -37,14 +37,3 @@ jobs:
         run: |
           umask 022
           npm test
-
-      - name: Prepare and Verify the Debian Source Pair
-        run: python3 .github/scripts/prepare-ubuntu-source.py "$RUNNER_TEMP/obs-source"
-
-      - name: Upload the Tested Source Inputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tested-ubuntu-source-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/obs-source/
-          if-no-files-found: error
-          retention-days: 7
