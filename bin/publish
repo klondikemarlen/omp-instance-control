@@ -5,18 +5,27 @@ umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-(( $# == 1 )) || fail 'Usage: ./bin/publish COMMIT'
-source_sha=$1
+(( $# <= 1 )) || fail 'Usage: ./bin/publish [COMMIT]'
+root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if (( $# == 1 )); then
+  source_sha=$1
+else
+  source_sha=$(git -C "$root" rev-parse --verify HEAD)
+fi
 [[ $source_sha =~ ^[0-9a-f]{40}$ ]] || fail 'Expected a full 40-character Git commit SHA.'
 
 package=omp-instance-control
 repository=klondikemarlen/$package
 origin=https://github.com/$repository.git
-workflow=prepare-obs-source.yml
 project=home:klondikemarlen:$package
 api=https://api.opensuse.org
 source=/source/$project/$package
-root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+lock_dir=${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/omp-instance-control/publish.lock
+mkdir -p -- "$lock_dir"
+exec {publication_lock}<"$lock_dir"
+flock -n "$publication_lock" ||
+  fail 'Could not lock local publishing; check for another ./bin/publish running in this account.'
 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -36,45 +45,9 @@ version=$(release_git show "$source_sha:debian/changelog" | dpkg-parsechangelog 
 dsc=${package}_$version.dsc
 tarball=${package}_$version.tar.xz
 
-list_workflow_runs() {
-  gh api --hostname github.com --method GET "repos/$repository/actions/workflows/$workflow/runs" "$@" ||
-    fail "Could not read GitHub's test runs for $source_sha."
-}
-
-select_tested_run() {
-  jq -r --arg repository "$repository" --arg path ".github/workflows/$workflow" --arg commit "$source_sha" '
-    def positive_integer: type == "number" and floor == . and . > 0;
-    [.workflow_runs[] | select(
-      .repository.full_name == $repository and .head_repository.full_name == $repository and
-      .path == $path and .event == "push" and .head_branch == "main" and .head_sha == $commit and
-      .status == "completed" and .conclusion == "success" and
-      (.id | positive_integer) and (.run_attempt | positive_integer)
-    )] | max_by(.id) | select(. != null) | "\(.id) \(.run_attempt)"
-  '
-}
-
-workflow_runs=$(list_workflow_runs -f branch=main -f event=push -f head_sha="$source_sha" -f status=success)
-if jq -e '.workflow_runs == []' >/dev/null <<<"$workflow_runs"; then
-  # A completed run can appear in the workflow list before GitHub indexes the commit.
-  for page in 1 2 3; do
-    workflow_runs=$(list_workflow_runs -f per_page=100 -f page="$page")
-    tested_run=$(select_tested_run <<<"$workflow_runs")
-    [[ -n $tested_run ]] && break
-    if jq -e '.workflow_runs | length < 100' >/dev/null <<<"$workflow_runs"; then
-      break
-    fi
-  done
-else
-  tested_run=$(select_tested_run <<<"$workflow_runs")
-fi
-
-[[ -n $tested_run ]] || fail "No successful Ubuntu source test run on main for $source_sha."
-read -r run_id run_attempt <<<"$tested_run"
-
-mkdir "$scratch/release"
-gh run download "$run_id" --repo "github.com/$repository" \
-  --name "tested-ubuntu-source-$source_sha-$run_attempt" --dir "$scratch/release" ||
-  fail "Could not download tested Ubuntu sources from GitHub run $run_id attempt $run_attempt. The artifact may have expired."
+printf 'Testing and preparing Ubuntu sources for %s (%s).\n' "$version" "$source_sha"
+bash "$root/dev/prepare-publish-source" "$scratch/repository" "$source_sha" "$scratch/release" ||
+  fail "Could not prepare tested Ubuntu sources for $source_sha. Nothing was submitted to OBS."
 
 shopt -s nullglob dotglob
 release_files=("$scratch/release/"*)
@@ -95,12 +68,6 @@ printf '# tested-source-sha: %s\n%s  %s\n%s  %s\n' "$source_sha" "$dsc_hash" "$d
 pair_matches() {
   printf '%s  %s\n%s  %s\n' "$dsc_hash" "$dsc" "$tar_hash" "$tarball" | sha256sum --check --status -
 }
-
-lock_dir=${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/omp-instance-control/publish.lock
-mkdir -p -- "$lock_dir"
-exec {publication_lock}<"$lock_dir"
-flock -n "$publication_lock" ||
-  fail 'Could not lock local publishing; check for another ./bin/publish running in this account.'
 
 run_osc() {
   osc -A "$api" "$@"
