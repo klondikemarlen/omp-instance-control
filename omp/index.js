@@ -139,7 +139,7 @@ async function readInstalledNativeTarget(launch, expectedTarget) {
   return installedTarget
 }
 
-function isOriginContext(state, ctx, origin = state.origin) {
+function isOriginContext(state, ctx, origin = state.restartOrigin) {
   if (
     !origin ||
     typeof ctx.cwd !== "string" ||
@@ -220,7 +220,10 @@ export default async function instanceControl(pi) {
     } catch {
       return
     }
-    if (request.sessionId !== activeSessionId && request.sessionId !== runtime.origin?.sessionId) {
+    if (
+      request.sessionId !== activeSessionId &&
+      request.sessionId !== runtime.restartOrigin?.sessionId
+    ) {
       return
     }
 
@@ -228,7 +231,7 @@ export default async function instanceControl(pi) {
     freshLaunch?.invalidate()
     runtime.nativeUpdates?.close()
     // Only an origin-session exit keeps matching even if the active session changes.
-    if (request.sessionId === runtime.origin?.sessionId) {
+    if (request.sessionId === runtime.restartOrigin?.sessionId) {
       suppressRestart(runtime)
     }
   })
@@ -238,7 +241,7 @@ export default async function instanceControl(pi) {
     try {
       return (
         state.exitRequestedSessionId === ctx.sessionManager.getSessionId() ||
-        state.exitRequestedSessionId === state.origin?.sessionId
+        state.exitRequestedSessionId === state.restartOrigin?.sessionId
       )
     } catch {
       return false
@@ -320,7 +323,7 @@ export default async function instanceControl(pi) {
     state.pending = null
     state.pendingAction = null
     state.nativeTarget = null
-    state.origin = undefined
+    state.restartOrigin = undefined
     state.restartAcknowledged = false
     state.shutdownRequested = false
     state.shutdownAccepted = false
@@ -606,7 +609,7 @@ export default async function instanceControl(pi) {
       state.pending = request.requestId
       state.pendingAction = request.action
       state.nativeTarget = null
-      state.origin = origin
+      state.restartOrigin = origin
       state.admission = admitRestart(state, request, origin)
     }
 
@@ -668,6 +671,12 @@ export default async function instanceControl(pi) {
       }
 
       const scope = getScope({ cwd: ctx.cwd })
+      const launchOrigin = {
+        sessionId: ctx.sessionManager.getSessionId(),
+        sessionFile: ctx.sessionManager.getSessionFile(),
+        cwd: ctx.cwd,
+        scopeId: scope.id,
+      }
       runtime = {
         launch: { ...launch, scope },
         transport: await createTransport(scope),
@@ -675,12 +684,8 @@ export default async function instanceControl(pi) {
         instanceId: randomBytes(16).toString("hex"),
         pending: null,
         pendingAction: null,
-        origin: {
-          sessionId: ctx.sessionManager.getSessionId(),
-          sessionFile: ctx.sessionManager.getSessionFile(),
-          cwd: ctx.cwd,
-          scopeId: scope.id,
-        },
+        launchOrigin,
+        restartOrigin: launchOrigin,
       }
 
       const state = runtime

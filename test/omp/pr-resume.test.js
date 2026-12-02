@@ -2,11 +2,15 @@ import assert from "node:assert/strict"
 import { access, mkdir, readFile, unlink, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 
+import { createTransport, writePrivateJson } from "../../linux/transport.js"
 import { registerOmpiCommand } from "../../omp/command.js"
+import instanceControl from "../../omp/index.js"
 import { registerPRResumeControl } from "../../omp/pr-resume-control.js"
-import { getScope, PROTOCOL_VERSION } from "../../protocol/index.js"
+import { createRequest, getScope, PROTOCOL_VERSION } from "../../protocol/index.js"
 import { createFixture } from "./command-fixture.js"
+import { createEventBus, createExtensionApi } from "./lifecycle-fixture.js"
 
 const URL = "https://github.com/owner/repo/pull/111"
 const TIME = "2026-11-01T14:00:00.000Z"
@@ -213,7 +217,7 @@ async function createResumeFixture(
     transport: {
       readRecords: async () => records,
     },
-    origin: {
+    launchOrigin: {
       sessionId: source.sessionId,
       sessionFile: source.sessionFile,
       cwd,
@@ -267,6 +271,7 @@ async function createResumeFixture(
   })
 
   return {
+    pi,
     ctx,
     command,
     prResume,
@@ -588,6 +593,93 @@ test("when OMP starts for shell PR resume, prefill alone never opens the origina
 
   await prResume.prepareLaunch(runtime, ctx, runtime.launch.scope)
   assert.equal(ctx.ui.getEditorText(), "")
+})
+
+test("when a wrapper restart is refused, the prepared shell draft still opens the PR picker", async (t) => {
+  // Arrange
+  const fixture = await createResumeFixture(t, {
+    freshStart: true,
+  })
+  const { ctx, runtime, target, picks, confirms, switches } = fixture
+  const { launch } = runtime
+  await writePrivateJson(path.join(launch.directory, "launch.json"), {
+    ...launch,
+    version: PROTOCOL_VERSION,
+    extensionPath: fileURLToPath(import.meta.resolve("../../omp/index.js")),
+    builtinFlags: [],
+    canRestartWrapper: true,
+  })
+  const handlers = new Map()
+  const { api } = createExtensionApi(createEventBus(), handlers)
+  let command
+  const environment = process.env
+  process.env = {
+    ...environment,
+    OMP_INSTANCE_CONTROL_LAUNCH_DIR: launch.directory,
+    OMP_INSTANCE_CONTROL_LAUNCH_TOKEN: launch.token,
+  }
+  try {
+    await instanceControl({
+      ...api,
+      ...fixture.pi,
+      registerCommand(_name, registered) {
+        command = registered
+      },
+    })
+  } finally {
+    process.env = environment
+  }
+  ctx.ui.setStatus = () => {}
+  ctx.shutdown = () => assert.fail("A refused restart must not shut down OMP")
+  await handlers.get("session_start")({}, ctx)
+  try {
+    const draft = ctx.ui.getEditorText()
+    assert.equal(draft, `/ompi ${COMMAND}`)
+    const transport = await createTransport(launch.scope)
+    const [record] = await transport.readRecords()
+
+    // Act
+    const restart = await transport.request(
+      record,
+      createRequest(record.instanceId, "restart-wrapper")
+    )
+    assert.equal(restart.error.code, "NATIVE_TARGET_UNAVAILABLE")
+    assert.equal(ctx.ui.getEditorText(), draft)
+    ctx.ui.setEditorText("")
+    await command.handler(draft.slice("/ompi ".length), ctx)
+
+    // Assert
+    assert.equal(picks[0]?.[0], "Choose a PR conversation to resume")
+    assert.equal(confirms[0]?.[0], "Resume the original PR conversation?")
+    assert.deepEqual(switches, [target.sessionFile])
+  } finally {
+    await handlers.get("session_shutdown")({}, ctx)
+  }
+})
+
+test("when the prepared shell draft is submitted from a different conversation, it refuses before selection", async (t) => {
+  // Arrange
+  const { command, prResume, runtime, ctx, picks, switches, resultPath } =
+    await createResumeFixture(t, {
+      freshStart: true,
+    })
+  await prResume.prepareLaunch(runtime, ctx, runtime.launch.scope)
+  const draft = ctx.ui.getEditorText()
+  ctx.sessionManager.getSessionId = () => "different-conversation"
+
+  // Act
+  ctx.ui.setEditorText("")
+  await command.handler(draft.slice("/ompi ".length), ctx)
+
+  // Assert
+  assert.deepEqual(picks, [])
+  assert.deepEqual(switches, [])
+  const result = JSON.parse(await readFile(resultPath, "utf8"))
+  assert.equal(result.status, "refused")
+  assert.equal(
+    result.message,
+    "Shell PR resume can only switch the fresh conversation that opened here."
+  )
 })
 
 test("when OMP's editor holds a draft at startup, shell PR resume leaves it untouched", async (t) => {
