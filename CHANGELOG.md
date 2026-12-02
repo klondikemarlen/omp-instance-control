@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.3 - 2026-12-02
+
+- `ompi control resume` can prepare the PR picker in a fresh OMP 19.4.1 conversation.
+
 ## 4.2.2 - 2026-12-02
 
 - If a restart is refused while a shell PR resume is waiting in the editor, pressing Enter still opens the conversation picker.
