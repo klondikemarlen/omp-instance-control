@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+
+if [[ $# != 3 || ! $2 =~ ^[0-9a-f]{40}$ ]]; then
+  printf 'Usage: bash dev/prepare-publish-source BARE_REPOSITORY COMMIT NEW_ARTIFACT_DIRECTORY\n' >&2
+  exit 2
+fi
+
+builder=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repository=$(realpath -- "$1")
+source_sha=$2
+artifact_parent=$(CDPATH='' cd -- "$(dirname -- "$3")" && pwd)
+artifact="$artifact_parent/$(basename -- "$3")"
+if [[ -e $artifact || -L $artifact ]]; then
+  printf 'Source artifact directory already exists: %s\n' "$artifact" >&2
+  exit 1
+fi
+
+scratch=$(mktemp -d --tmpdir="$artifact_parent" .prepare-publish-source.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -- "$scratch/context" "$scratch/output"
+cp -- "$builder/publish-source.Dockerfile" "$builder/prepare-ubuntu-source.py" "$scratch/context/"
+
+# Only the trusted builder files go into the networked Docker build context.
+image=$(docker build --platform linux/amd64 --quiet \
+  --file "$scratch/context/publish-source.Dockerfile" "$scratch/context")
+
+docker run --rm --pull never --platform linux/amd64 --network none \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$repository,target=/source,readonly" \
+  --mount "type=bind,source=$scratch/output,target=/output" \
+  --entrypoint /usr/bin/env "$image" -i \
+  PATH=/usr/bin:/bin LANG=C.UTF-8 TZ=UTC \
+  GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off \
+  python3 /usr/local/libexec/prepare-ubuntu-source.py /output/release /source "$source_sha"
+
+mv -T -- "$scratch/output/release" "$artifact"
