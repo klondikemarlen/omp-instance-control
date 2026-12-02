@@ -2,7 +2,7 @@
 
 ## Scope
 
-This project owns local control of participating OMP instances through the native Go `ompi` wrapper and a host-loaded JavaScript adapter using public lifecycle APIs. Bare `ompi` launches standard OMP; ordinary OMP commands pass through. Same-terminal restart/resume uses OMP's safe settled boundary. Resource-only refresh remains unavailable. Do not add placeholder actions or unobserved installation claims.
+This project owns local control of participating OMP instances through the native Go `ompi` wrapper and a host-loaded JavaScript adapter using public lifecycle APIs. Bare `ompi` launches standard OMP; ordinary OMP commands pass through. Normal same-terminal restart/resume uses OMP's safe settled boundary. Resource-only refresh remains unavailable. Do not add placeholder actions or unobserved installation claims.
 
 Linux is the initial target. macOS and Windows are possible future extensions, not supported platforms.
 
@@ -14,9 +14,11 @@ Keep shared code independent of Linux paths. Do not scatter `process.platform` b
 
 ## Lifecycle Invariants
 
-- OMP owns settlement, transcript persistence, teardown, and terminal release. The explicitly selected launcher workaround owns relaunch and argument selection after successful exit; do not duplicate OMP's idle predicate.
+- For a graceful restart, OMP owns settlement, transcript persistence, teardown, and terminal release. The launcher owns relaunch and argument selection after successful exit; do not duplicate OMP's idle predicate. Never escalate an ordinary restart because time elapsed.
 - Do not equate `turn_end`, `agent_end`, or `ctx.isIdle()` alone with session settlement; background work and queued submissions can still wake the agent.
 - Never kill another instance or inject terminal keystrokes to imitate a lifecycle API.
+- Only an operator's explicit trailing `now` may authorize a managed launcher to interrupt its **own child** after a bounded grace period and recover after that specific interrupted exit. Before interrupting, the launcher must independently establish the current launch, scope, recoverable conversation and directory. Refuse uncertain targets. A controller must never signal a PID obtained from discovery. An unrelated crash, signal, or explicit exit is not restart authorization.
+- Restore recoverable drafts as unsent input in the same conversation; never treat an attachment label as its payload. Send a continuation only to a confirmed replacement for the interrupted operation. Do not submit the draft, repeat an ambiguously acknowledged continuation, or claim unpersisted work survived.
 - Use a fresh instance identity per launch. PID alone is not an identity: native POSIX restart can retain the PID.
 - Resource refresh does not imply extension-code reload or executable upgrade.
 - Preserve profile/config-root boundaries by default. Cross-profile selection must be explicit.
