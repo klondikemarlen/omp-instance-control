@@ -195,6 +195,43 @@ test("when broadcasting, rejection remains distinct from an inconclusive acknowl
   ])
 })
 
+test("when emergency restart cannot be acknowledged, it never retries as a graceful restart", async () => {
+  // Arrange
+  const actions = []
+  const client = transport([first, second], async (record, request) => {
+    actions.push(request.action)
+    if (record.instanceId === first.instanceId) {
+      return {
+        ok: false,
+        error: {
+          code: "EMERGENCY_RESTART_UNAVAILABLE",
+          message: "Start a fresh ompi launcher.",
+        },
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        state: "accepted",
+        operationId: "an-unrelated-operation",
+      },
+    }
+  })
+
+  // Act
+  const rows = await restartInstances(client, {
+    all: true,
+    isEmergency: true,
+  })
+
+  // Assert
+  assert.equal(rows[0].status, "failed")
+  assert.equal(rows[0].errorCode, "EMERGENCY_RESTART_UNAVAILABLE")
+  assert.equal(rows[1].status, "unknown")
+  assert.match(rows[1].error, /acknowledgement did not match/)
+  assert.deepEqual(actions, ["restart-now", "restart-now"])
+})
+
 test("when restart fails, output identifies its project without injecting terminal controls", async () => {
   // Arrange
   const client = transport([first], async () => {

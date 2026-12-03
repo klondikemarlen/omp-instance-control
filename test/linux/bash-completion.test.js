@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url"
 const completion = fileURLToPath(new URL("../../linux/bash-completion/ompi", import.meta.url))
 const framework = "/usr/share/bash-completion/bash_completion"
 const bashAvailable = process.platform === "linux" && existsSync(framework)
+const defaultRestartId = "a1".repeat(16)
+const workRestartId = "b2".repeat(16)
 
 function complete(words) {
   const result = spawnSync(
@@ -19,6 +21,19 @@ function complete(words) {
         'source "$1"',
         'source "$2"',
         "shift 2",
+        "command() {",
+        "  if [[ $1 == ompi && $2 == control && $3 == _restart-targets ]]; then",
+        `    case "\${*:4}" in`,
+        `      '') printf '%s\\n' ${defaultRestartId} ;;`,
+        `      '--profile work') printf '%s\\n' ${workRestartId} ;;`,
+        "    esac",
+        "  elif [[ $1 == ompi ]]; then",
+        '    printf "Unexpected completion query: %s\\n" "$*" >&2',
+        "    return 1",
+        "  else",
+        '    builtin command "$@"',
+        "  fi",
+        "}",
         'COMP_WORDS=("$@")',
         "COMP_CWORD=$(( $# - 1 ))",
         'COMP_LINE="${COMP_WORDS[*]}"',
@@ -67,14 +82,34 @@ for (const { condition, words, expected } of [
     expected: ["--profile"],
   },
   {
-    condition: "a restart target is selected",
+    condition: "restart needs a target",
+    words: ["ompi", "control", "restart", ""],
+    expected: ["all", defaultRestartId],
+  },
+  {
+    condition: "restart needs a target in a selected profile",
+    words: ["ompi", "control", "restart", "--profile", "work", ""],
+    expected: ["all", workRestartId],
+  },
+  {
+    condition: "all restart targets are selected",
     words: ["ompi", "control", "restart", "all", ""],
+    expected: ["now"],
+  },
+  {
+    condition: "an instance prefix is followed by a partial now",
+    words: ["ompi", "control", "restart", "a1", "n"],
+    expected: ["now"],
+  },
+  {
+    condition: "the trailing now is complete",
+    words: ["ompi", "control", "restart", "all", "now", ""],
     expected: [],
   },
   {
     condition: "a JSON option has already been consumed",
     words: ["ompi", "control", "restart", "all", "--json=true", "--"],
-    expected: ["--profile", "--no-wait"],
+    expected: ["--profile"],
   },
   {
     condition: "a profile value equals the all target word",
@@ -89,7 +124,7 @@ for (const { condition, words, expected } of [
   {
     condition: "a profile was supplied inline",
     words: ["ompi", "control", "restart", "all", "--profile=work", "--"],
-    expected: ["--json", "--no-wait"],
+    expected: ["--json"],
   },
   {
     condition: "the end-of-options delimiter is complete",
@@ -168,7 +203,7 @@ for (const { condition, words, expected } of [
       const candidates = complete(input)
 
       // Assert
-      assert.deepEqual(new Set(candidates), new Set(expected))
+      assert.deepEqual(candidates.toSorted(), expected.toSorted())
     }
   )
 }

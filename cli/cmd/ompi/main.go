@@ -21,7 +21,7 @@ var version = "dev"
 const controlHelp = `Usage:
   ompi control [help [COMMAND] | version]
   ` + listUsage + `
-  ompi control restart ID|all [--profile NAME] [--json] [--no-wait]
+  ` + restartUsage + `
   ompi control resume PR_URL [--profile NAME]
   ompi control send [--profile NAME] [--json] ID MESSAGE
   ompi control steer [--profile NAME] [--json] ID MESSAGE
@@ -31,10 +31,10 @@ const controlHelp = `Usage:
   ompi control usage [--json]
 
 Restart IDs may be unique lowercase hexadecimal prefixes.
-Every target replaces its native ompi wrapper and OMP using the installed code.
-Restarts inject zero model messages. OMP settles active work and typed
-instructions queued while busy before the session reopens for input; explicit
-exit suppresses relaunch.
+Without now, OMP settles active and queued work without sending a message,
+then replaces the native ompi wrapper and OMP. With now, the same wrapper
+interrupts and reloads OMP and its plugins, then continues the unfinished
+request. Unsaved work may be lost.
 
 Send and steer options precede ID; quote MESSAGE as one literal shell argument.
 Send queues a follow-up; steer directs the active turn. A submitted
@@ -106,7 +106,7 @@ func runControl(args []string) (int, error) {
 		case "list":
 			fmt.Print(listHelp)
 		case "restart":
-			fmt.Println("Usage: ompi control restart ID|all [--profile NAME] [--json] [--no-wait]\n  ID may be a unique lowercase hexadecimal prefix.\n  Every target replaces its native ompi wrapper and OMP using the installed code.\n  Restarts inject zero model messages. OMP settles active work and typed instructions queued while busy before the session reopens for input.\n  Explicit exit suppresses relaunch.")
+			fmt.Print(restartHelp)
 		case "resume":
 			fmt.Print(resumeHelp)
 		case "send", "steer":
@@ -149,6 +149,9 @@ func runControl(args []string) (int, error) {
 	}
 	if args[0] == "usage" {
 		return runUsage(os.Stdout, args[1:])
+	}
+	if args[0] == "_restart-targets" {
+		return completeRestartTargets(args[1:])
 	}
 	return runControlAction(args)
 }
@@ -232,10 +235,6 @@ func runControlAction(args []string) (int, error) {
 			return err
 		})
 	}
-	var noWait bool
-	if action == "restart" {
-		flags.BoolVar(&noWait, "no-wait", false, "return after restart requests are accepted")
-	}
 	help := flags.Bool("help", false, "show command help")
 	flags.BoolVar(help, "h", false, "show command help")
 	showVersion := flags.Bool("version", false, "show wrapper version")
@@ -250,7 +249,7 @@ func runControlAction(args []string) (int, error) {
 		case "list":
 			fmt.Print(listHelp)
 		case "restart":
-			fmt.Println("Usage: ompi control restart ID|all [--profile NAME] [--json] [--no-wait]\n  ID may be a unique lowercase hexadecimal prefix.\n  Every target replaces its native ompi wrapper and OMP using the installed code.\n  Restarts inject zero model messages. OMP settles active work and typed instructions queued while busy before the session reopens for input.\n  Explicit exit suppresses relaunch.")
+			fmt.Print(restartHelp)
 		case "send", "steer":
 			fmt.Printf("Usage: ompi control %s [--profile NAME] [--json] ID MESSAGE\n  ID may be a unique lowercase hexadecimal prefix. MESSAGE is literal text.\n", action)
 			if action == "send" {
@@ -269,11 +268,11 @@ func runControlAction(args []string) (int, error) {
 	}
 	remaining := append(positionals, flags.Args()...)
 	instanceID := ""
-	all := false
+	var restartTarget restartSelection
 	var message string
 	var err error
 	if action == "restart" {
-		all, instanceID, err = parseRestartTarget(remaining)
+		restartTarget, err = parseRestartTarget(remaining)
 		if err != nil {
 			return 0, usageError(err.Error())
 		}
@@ -322,21 +321,22 @@ func runControlAction(args []string) (int, error) {
 		}
 		return printSendRow(row, *jsonOutput), nil
 	}
-	return runRestart(transport, all, instanceID, *jsonOutput, noWait)
+	return runRestart(transport, scope, restartTarget, *jsonOutput)
 }
 
-func parseRestartTarget(positionals []string) (bool, string, error) {
-	if len(positionals) != 1 {
-		return false, "", errors.New("restart requires exactly one target: ID or all")
+func parseRestartTarget(positionals []string) (restartSelection, error) {
+	if len(positionals) == 0 || len(positionals) > 2 || (len(positionals) == 2 && positionals[1] != "now") {
+		return restartSelection{}, errors.New("restart requires ID or all, optionally followed by now")
 	}
+	isEmergency := len(positionals) == 2
 	instanceID := positionals[0]
 	if instanceID == "all" {
-		return true, "", nil
+		return restartSelection{all: true, isEmergency: isEmergency}, nil
 	}
 	if len(instanceID) == 0 || len(instanceID) > 32 || strings.Trim(instanceID, "0123456789abcdef") != "" {
-		return false, "", errors.New("invalid restart ID: use 1-32 lowercase hexadecimal characters")
+		return restartSelection{}, errors.New("invalid restart ID: use 1-32 lowercase hexadecimal characters")
 	}
-	return false, instanceID, nil
+	return restartSelection{instanceID: instanceID, isEmergency: isEmergency}, nil
 }
 
 func parseSendArguments(positionals []string, action string) (string, string, error) {

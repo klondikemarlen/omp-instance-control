@@ -171,18 +171,19 @@ type Restart struct {
 
 // Record is the private on-disk registration for one OMP process.
 type Record struct {
-	Version         int      `json:"version"`
-	InstanceID      string   `json:"instanceId"`
-	Scope           string   `json:"scope"`
-	PID             int      `json:"pid"`
-	CWD             string   `json:"cwd"`
-	SessionID       string   `json:"sessionId"`
-	SessionFile     *string  `json:"sessionFile"`
-	LauncherManaged bool     `json:"launcherManaged"`
-	State           string   `json:"state"`
-	OperationID     *string  `json:"operationId"`
-	LastRestart     *Restart `json:"lastRestart"`
-	RestoreID       string   `json:"restoreId,omitempty"`
+	Version             int      `json:"version"`
+	InstanceID          string   `json:"instanceId"`
+	Scope               string   `json:"scope"`
+	PID                 int      `json:"pid"`
+	CWD                 string   `json:"cwd"`
+	SessionID           string   `json:"sessionId"`
+	SessionFile         *string  `json:"sessionFile"`
+	LauncherManaged     bool     `json:"launcherManaged"`
+	State               string   `json:"state"`
+	OperationID         *string  `json:"operationId"`
+	LastRestart         *Restart `json:"lastRestart"`
+	RestoreID           string   `json:"restoreId,omitempty"`
+	EmergencyEndpointID string   `json:"emergencyEndpointId,omitempty"`
 }
 
 // NativeTarget identifies one installed wrapper image verified by the requester.
@@ -378,8 +379,10 @@ func ValidateRequest(request Request) error {
 	if request.RequestID == "" || requestIDLength > 128 {
 		return &Error{Code: "INVALID_REQUEST", Message: "Expected a bounded nonempty request identifier."}
 	}
-	if request.Action != "status" && request.Action != "restart" && request.Action != "restart-wrapper" && request.Action != "send" {
-		return &Error{Code: "UNSUPPORTED_ACTION", Message: "Only status, restart, restart-wrapper, and send are supported; resource-only reload is unavailable."}
+	switch request.Action {
+	case "status", "restart", "restart-wrapper", "restart-now", "send":
+	default:
+		return &Error{Code: "UNSUPPORTED_ACTION", Message: "Only status, restart, restart-wrapper, restart-now, and send are supported; resource-only reload is unavailable."}
 	}
 	if request.Action == "send" {
 		if request.Message == nil || strings.TrimSpace(request.Message.Text) == "" || len(request.Message.Text) > 16*1024 {

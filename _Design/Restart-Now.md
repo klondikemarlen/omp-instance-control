@@ -1,6 +1,6 @@
 # Emergency Restart: Commands and Completion
 
-Design for [#172](https://github.com/klondikemarlen/omp-instance-control/issues/172), not a shipped command. `now` changes **when the selected session is interrupted**, not how long the caller watches. No timeout, flag, or automatic update selects it implicitly.
+Design for [#172](https://github.com/klondikemarlen/omp-instance-control/issues/172). Only an explicit trailing `now` authorizes interruption. Ordinary restart observation has no deadline; emergency observation stops after 30 seconds if a replacement is still unconfirmed. Neither elapsed time nor an automatic update escalates an ordinary restart.
 
 ```text
 ompi control restart
@@ -18,7 +18,7 @@ ompi control restart
 
 - Complete `control` → `restart` → `all` or scoped ID in Bash. The slash action starts at `restart` and additionally offers `now` where an omitted target means self.
 - After a target, complete `n` to `now`; after `now`, offer no further positional words. Keep `--profile` and `--json` where applicable. Do not offer `--now` or `--no-wait` in the new interface.
-- Retire `--no-wait` with the runtime cutover, on both surfaces. Reject its old spelling before dispatch, never as an alias for `now`. A caller running inside a selected session must not wait for its own exit. Return acceptance in that case, not a claim that a replacement is online.
+- Retire `--no-wait` on both surfaces. Reject its old spelling before dispatch. If self accepted or its acknowledgement is unknown, report that outcome without waiting for its replacement. If self refused, watch any accepted peers.
 
 ## Acceptance in a Real Terminal
 

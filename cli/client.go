@@ -27,6 +27,7 @@ type Row struct {
 	Error              string           `json:"error,omitempty"`
 	ErrorCode          string           `json:"errorCode,omitempty"`
 	restartOperationID string
+	isEmergency        bool
 }
 
 // ListInstances probes exactly the records in the transport snapshot.
@@ -72,6 +73,15 @@ func listRecord(ctx context.Context, transport Transport, record protocol.Record
 
 // RestartInstances restarts one selected record or broadcasts to the snapshot when all is true.
 func RestartInstances(transport Transport, all bool, instanceID string) ([]Row, error) {
+	return restartInstances(transport, all, instanceID, "restart-wrapper")
+}
+
+// RestartNowInstances requests explicit emergency restarts from the owning launchers.
+func RestartNowInstances(transport Transport, all bool, instanceID string) ([]Row, error) {
+	return restartInstances(transport, all, instanceID, "restart-now")
+}
+
+func restartInstances(transport Transport, all bool, instanceID, action string) ([]Row, error) {
 	if all == (instanceID != "") {
 		return nil, errors.New("Choose one restart target: an instance ID or all.")
 	}
@@ -113,7 +123,7 @@ func RestartInstances(transport Transport, all bool, instanceID string) ([]Row, 
 		index := index
 		go func() {
 			defer group.Done()
-			rows[index] = restartRecord(ctx, transport, selected[index])
+			rows[index] = restartRecord(ctx, transport, selected[index], action)
 		}()
 	}
 	group.Wait()
@@ -171,8 +181,8 @@ func SendMessage(transport Transport, instanceID, text, delivery string) (Row, e
 	return Row{Record: &record, InstanceID: record.InstanceID, Status: "submitted", Data: response.Data}, nil
 }
 
-func restartRecord(ctx context.Context, transport Transport, record protocol.Record) Row {
-	request, err := protocol.CreateRequest(record.InstanceID, "restart-wrapper")
+func restartRecord(ctx context.Context, transport Transport, record protocol.Record, action string) Row {
+	request, err := protocol.CreateRequest(record.InstanceID, action)
 	if err != nil {
 		return Row{Record: &record, InstanceID: record.InstanceID, Status: "failed", Error: err.Error()}
 	}
@@ -189,7 +199,13 @@ func restartRecord(ctx context.Context, transport Transport, record protocol.Rec
 			ErrorCode:  response.Error.Code,
 		}
 	}
-	return Row{Record: &record, InstanceID: record.InstanceID, Status: "accepted", Data: response.Data}
+
+	isEmergency := action == "restart-now"
+	if isEmergency && (response.Data == nil || response.Data.State != "accepted" ||
+		response.Data.OperationID == nil || *response.Data.OperationID != request.RequestID) {
+		return Row{Record: &record, InstanceID: record.InstanceID, Status: "unknown", Error: "Emergency restart acknowledgement did not match the request."}
+	}
+	return Row{Record: &record, InstanceID: record.InstanceID, Status: "accepted", Data: response.Data, isEmergency: isEmergency}
 }
 
 func outcomeForError(err error) string {
