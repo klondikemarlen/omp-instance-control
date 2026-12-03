@@ -25,8 +25,8 @@ const (
 	emergencyRequestTimeout  = 2 * time.Second
 )
 
-// Keep the witness format in sync with the host adapter. It is scoped to one
-// live binding, whereas the launcher endpoint belongs to the whole child boot.
+// publishEmergencySession in omp/emergency-restart.js writes one witness per
+// live binding; the launcher endpoint belongs to the whole child boot.
 type emergencySession struct {
 	Version     int    `json:"version"`
 	Token       string `json:"token"`

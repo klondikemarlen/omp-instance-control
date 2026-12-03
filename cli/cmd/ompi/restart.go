@@ -26,7 +26,7 @@ const restartHelp = "Usage: " + restartUsage + `
   then continues the unfinished request. Unsaved work may be lost.
 `
 
-// Keep the emergency observation deadline in sync with omp/command.js.
+// Keep the emergency observation deadline in sync with omp/restart.js.
 const emergencyObservationTimeout = 30 * time.Second
 const emergencyObservationTimeoutMessage = "Emergency restart observation timed out without confirming every replacement."
 

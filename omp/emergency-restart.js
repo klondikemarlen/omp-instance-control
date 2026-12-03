@@ -10,16 +10,17 @@ const CONTINUATION =
 export function publishEmergencySession(state, ctx) {
   const { launch } = state
   if (!launch.emergencyInstanceId) return
-  if (
-    process.ppid !== launch.pid ||
-    launch.restartError ||
-    state.exitRequestedSessionId ||
-    state.closing ||
-    !ctx.sessionManager.getSessionFile()
-  ) {
+  const canPublish =
+    process.ppid === launch.pid &&
+    !launch.restartError &&
+    !state.exitRequestedSessionId &&
+    !state.closing
+  const sessionFile = canPublish ? ctx.sessionManager.getSessionFile() : undefined
+  if (!sessionFile) {
     revokeEmergencySession(state)
     return
   }
+  // Read by emergencySession in linux/emergency_restart.go.
   const witness = {
     version: 1,
     token: launch.token,
@@ -27,7 +28,7 @@ export function publishEmergencySession(state, ctx) {
     instanceId: state.instanceId,
     pid: process.pid,
     sessionId: ctx.sessionManager.getSessionId(),
-    sessionFile: ctx.sessionManager.getSessionFile(),
+    sessionFile,
     cwd: ctx.cwd,
   }
   const filename = path.join(launch.directory, "emergency-session.json")

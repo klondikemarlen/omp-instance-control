@@ -71,7 +71,10 @@ test("a submission that throws after handoff is not repeated on adapter rebind",
     },
   }
   continueEmergencyRestart(api, state, ctx)
-  continueEmergencyRestart(api, { ...state }, ctx)
+  revokeEmergencySession(state)
+  const rebound = { launch: state.launch, instanceId: "e".repeat(32) }
+  publishEmergencySession(rebound, ctx)
+  continueEmergencyRestart(api, rebound, ctx)
 
   assert.deepEqual(
     submissions.map((submission) => submission.options),

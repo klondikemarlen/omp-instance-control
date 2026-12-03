@@ -113,12 +113,14 @@ test("when a launcher accepts restart now, observation never probes the stalled 
   const original = makeRecord(ORIGINAL_ID, 42)
   let replacement
   let discoveryReads = 0
+  const requests = []
   const transport = {
     async readRecords() {
       discoveryReads++
       return discoveryReads <= 2 ? [original] : [replacement]
     },
     async request(record, request) {
+      requests.push([request.action, record.instanceId])
       if (request.action === "restart-now" && record.instanceId === ORIGINAL_ID) {
         replacement = makeRecord(REPLACEMENT_ID, 43, {
           operationId: request.requestId,
@@ -132,8 +134,6 @@ test("when a launcher accepts restart now, observation never probes the stalled 
           },
         }
       }
-      assert.equal(request.action, "status")
-      assert.equal(record.instanceId, REPLACEMENT_ID)
       const data = liveStatus(record)
       return {
         ok: true,
@@ -153,6 +153,10 @@ test("when a launcher accepts restart now, observation never probes the stalled 
   })
 
   // Assert
+  assert.deepEqual(requests, [
+    ["restart-now", ORIGINAL_ID],
+    ["status", REPLACEMENT_ID],
+  ])
   assert.equal(result.status, "restarted")
   assert.equal(result.data.instanceId, REPLACEMENT_ID)
 })
