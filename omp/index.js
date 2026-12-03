@@ -272,7 +272,9 @@ export default async function instanceControl(pi) {
 
   function explicitRestartExitOperation(state, ctx) {
     const exit = state.explicitRestartExit
-    if (!exit) return
+    // OMP releases the proceeding close's signal during teardown. A vetoed
+    // attempt is abandoned with its signal still live, even on a later quit.
+    if (!exit?.closeSignal?.aborted) return
 
     try {
       if (exit.sessionId === ctx.sessionManager.getSessionId()) return exit.operationId
@@ -819,8 +821,13 @@ export default async function instanceControl(pi) {
     if (isMainTerminal(ctx)) await refreshCompletions(ctx)
   })
 
-  pi.on("session_before_shutdown", (_event, ctx) => {
+  pi.on("session_before_shutdown", (event, ctx) => {
     if (!isMainTerminal(ctx)) return
+    const exit = runtime?.explicitRestartExit
+    if (exit) {
+      if (exit.closeSignal) runtime.explicitRestartExit = undefined
+      else exit.closeSignal = event.signal
+    }
     revokeEmergencySession(runtime)
     freshLaunch?.invalidate()
   })

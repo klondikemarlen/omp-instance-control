@@ -57,6 +57,7 @@ function transportFor(root, scope) {
   return createTransport(scope, { env: { ...process.env, XDG_RUNTIME_DIR: root } })
 }
 
+// Independently encode linux/restart_exit.go's restartExitPath, as the slash fixture does.
 function restartExitReceiptPath(transport, instanceId, operationId) {
   const digest = createHash("sha256").update(operationId).digest("hex")
   return path.join(transport.directory, "restart-exits-v1", `${instanceId}-${digest}.json`)

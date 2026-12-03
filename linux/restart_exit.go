@@ -61,6 +61,8 @@ type restartExitReceipt struct {
 	OperationID string `json:"operationId"`
 }
 
+// The private fixtures in test/linux/transport.test.js and test/omp/restart-exit-command.test.js
+// independently encode this filename to exercise the JS reader with launcher-shaped receipts.
 func restartExitPath(directory, instanceID, operationID string) string {
 	digest := sha256.Sum256([]byte(operationID))
 	return filepath.Join(directory, fmt.Sprintf("%s-%x.json", instanceID, digest))
