@@ -30,7 +30,7 @@ A user-facing restart selector may be a unique lowercase hexadecimal prefix of t
 
 ### Emergency Restart
 
-A trailing `now` addresses the owning native launcher, not the stalled adapter. The adapter publishes a private witness for the active session and revokes it before transitions. The launcher checks its own child, the current registration, the witness and the saved transcript. Only the exit it explicitly interrupts can become an emergency handoff. Replacement confirmation binds the conversation, directory, original launch and operation. The new adapter claims the continuation before delivery and never retries an uncertain submission. Composer recovery belongs to the host.
+A trailing `now` addresses the owning native launcher, not the stalled adapter. The adapter publishes a private witness for the active session and revokes it before transitions. The launcher checks its own child, the current registration, the witness and the saved transcript. It relaunches only after its own verified interruption or a clean exit with the matching emergency handoff during grace. Replacement confirmation binds the conversation, directory, original launch and operation. The new adapter claims the continuation before delivery and never retries an uncertain submission. Composer recovery belongs to the host.
 
 Normal exit without a handoff does not restart. Nonzero child exit and launcher termination signals prevent relaunch. A native OMP `/restart` can replace the child in-place; its new plugin binding clears a same-token handoff so a later `/exit` cannot replay it.
 

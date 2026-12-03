@@ -1,6 +1,6 @@
 # Emergency Restart: Commands and Completion
 
-Design for [#172](https://github.com/klondikemarlen/omp-instance-control/issues/172). `now` changes **when the selected session is interrupted**, not how long the caller watches. No timeout, flag, or automatic update selects it implicitly.
+Design for [#172](https://github.com/klondikemarlen/omp-instance-control/issues/172). Only an explicit trailing `now` authorizes interruption. Ordinary restart observation has no deadline; emergency observation stops after 30 seconds if a replacement is still unconfirmed. Neither elapsed time nor an automatic update escalates an ordinary restart.
 
 ```text
 ompi control restart
