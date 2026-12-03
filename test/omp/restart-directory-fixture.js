@@ -9,6 +9,7 @@ import { getScope } from "../../protocol/index.js"
 import { createEventBus, createExtensionApi } from "./lifecycle-fixture.js"
 
 export async function createRestartDirectoryFixture({
+  root: fixtureRoot,
   sendMessages = [],
   lastRestart = null,
   failRefresh = false,
@@ -16,7 +17,7 @@ export async function createRestartDirectoryFixture({
   ompVersion,
   supportsInstalledWrapperSelection,
 } = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), "ic-cwd-"))
+  const root = fixtureRoot ?? (await mkdtemp(path.join(tmpdir(), "ic-cwd-")))
   const cwd = path.join(root, "project")
   const moved = path.join(root, "moved")
   const launchDirectory = path.join(root, "launch")

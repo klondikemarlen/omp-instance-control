@@ -296,6 +296,9 @@ func TestFakeOMPChild(t *testing.T) {
 	if os.Getenv("OMPI_TEST_REGISTER") == "1" {
 		writeFakeRegistration(t, launch, entry.Token, callNumber)
 	}
+	if mode := os.Getenv("OMPI_TEST_RESTART_EXIT"); mode != "" {
+		writeFakeRestartExitIntent(t, entry, launchDir, mode)
+	}
 	if os.Getenv("OMPI_TEST_CHECK_LOCK") == "1" && callNumber == 2 {
 		restoreID, ok := launch["restoreId"].(string)
 		if !ok || restoreID == "" {

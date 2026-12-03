@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/klondikemarlen/omp-instance-control/cli"
 	"github.com/klondikemarlen/omp-instance-control/linux"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
@@ -195,6 +197,74 @@ func TestNativeRestartInsideVerifiedLaunchReturnsAcceptance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeRestartJSONReportsExplicitExitAsCompleted(t *testing.T) {
+	t.Setenv("OMP_INSTANCE_CONTROL_LAUNCH_DIR", "")
+	scope := protocol.Scope{ID: "managed-scope"}
+	record := protocol.Record{
+		InstanceID:      strings.Repeat("a", 32),
+		Scope:           scope.ID,
+		PID:             42,
+		LauncherManaged: true,
+	}
+	transport := &exitingRestartTransport{
+		selfRestartTransport: selfRestartTransport{record: record, action: "restart-wrapper"},
+	}
+	output, err := os.CreateTemp(t.TempDir(), "stdout-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	originalStdout := os.Stdout
+	defer func() { os.Stdout = originalStdout }()
+	os.Stdout = output
+
+	code, err := runRestart(transport, scope, restartSelection{instanceID: record.InstanceID}, true)
+	if err != nil || code != 0 {
+		t.Fatalf("explicit exit returned code %d, error %v", code, err)
+	}
+	contents, err := os.ReadFile(output.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []cli.Row
+	if err := json.Unmarshal(contents, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].InstanceID != record.InstanceID || rows[0].Status != "exited" ||
+		rows[0].Error != "" || rows[0].ErrorCode != "" {
+		t.Fatalf("expected a successful explicit exit for the original target, got %s", contents)
+	}
+}
+
+type exitingRestartTransport struct {
+	selfRestartTransport
+	operationID string
+	observed    bool
+}
+
+func (transport *exitingRestartTransport) ReadRecords() ([]protocol.Record, error) {
+	if transport.observed {
+		return nil, errors.New("explicit exit did not stop observation")
+	}
+	if transport.operationID != "" {
+		transport.observed = true
+		return nil, nil
+	}
+	return transport.selfRestartTransport.ReadRecords()
+}
+
+func (transport *exitingRestartTransport) Request(ctx context.Context, record protocol.Record, request protocol.Request) (protocol.Response, error) {
+	response, err := transport.selfRestartTransport.Request(ctx, record, request)
+	if err == nil {
+		transport.operationID = request.RequestID
+	}
+	return response, err
+}
+
+func (transport *exitingRestartTransport) RestartExited(instanceID, operationID string) bool {
+	return instanceID == transport.record.InstanceID && operationID == transport.operationID
 }
 
 type selfRestartTransport struct {

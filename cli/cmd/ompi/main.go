@@ -415,7 +415,7 @@ func restartExitCode(rows []cli.Row, waiting bool) int {
 		if row.Status == "failed" || row.Status == "unreachable" || row.Status == "unknown" || row.Status == "blocked" {
 			return 1
 		}
-		if waiting && row.Status != "restarted" {
+		if waiting && row.Status != "restarted" && row.Status != "exited" {
 			return 1
 		}
 	}

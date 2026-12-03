@@ -31,6 +31,45 @@ func TestRestartProgressReportsElapsedDuration(t *testing.T) {
 	})
 }
 
+func TestRestartProgressCompletesAfterThirteenRestartsAndOneExit(t *testing.T) {
+	rows := make([]cli.Row, 14)
+	for index := range rows[:13] {
+		rows[index].Status = "restarted"
+	}
+	rows[13] = cli.Row{InstanceID: "original", Status: "restarting"}
+	renderer := restartRenderer{startedAt: time.Now()}
+	renderer.setRows(rows)
+	if header := renderer.plainFrame()[0].text; !strings.Contains(header, "13/14 restarted | 1 pending | 0 issues") {
+		t.Fatalf("ordinary progress should show one pending target without exit noise: %q", header)
+	}
+
+	rows[13].Status = "exited"
+	renderer.setRows(rows)
+	for _, header := range []string{renderer.terminalFrame(24)[0].text, renderer.plainFrame()[0].text} {
+		if !strings.Contains(header, "13/14 restarted | 1 exited | 0 pending | 0 issues") {
+			t.Errorf("full progress header did not account for the exit: %q", header)
+		}
+	}
+	if header := renderer.terminalFrame(2)[0].text; !strings.Contains(header, "13/14 restarted, 1 exited, 0 pending, 0 issues") {
+		t.Errorf("compact progress header did not account for the exit: %q", header)
+	}
+	if output := strings.Join(plainLines(renderer.plainFrame()), "\n"); !strings.Contains(output, "\nExited  original\n") {
+		t.Errorf("progress did not label the original target Exited: %q", output)
+	}
+	if code := restartExitCode(rows, true); code != 0 {
+		t.Errorf("completed observation returned exit code %d", code)
+	}
+
+	rows[0].Status = "restarting"
+	if code := restartExitCode(rows, true); code != 1 {
+		t.Errorf("observation with an outstanding target returned exit code %d", code)
+	}
+	rows[0].Status = "failed"
+	if code := restartExitCode(rows, true); code != 1 {
+		t.Errorf("observation with a failed target returned exit code %d", code)
+	}
+}
+
 func TestTruncateTerminalTextKeepsUnicodeRunesIntact(t *testing.T) {
 	truncated := truncateTerminalText("猫猫猫", 5)
 	if truncated != "猫.." || len(truncated) > 5 || !utf8.ValidString(truncated) {

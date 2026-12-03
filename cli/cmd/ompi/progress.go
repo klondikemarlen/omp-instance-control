@@ -106,6 +106,8 @@ func restartStatusText(status string) string {
 		return "Blocked"
 	case "restarted":
 		return "Restarted"
+	case "exited":
+		return "Exited"
 	default:
 		return safeTerminalText(status)
 	}
@@ -295,27 +297,16 @@ func (renderer *restartRenderer) terminalFrame(terminalRows int) []progressLine 
 	}
 	if terminalRows <= 2 {
 		text := fmt.Sprintf(
-			"%c %d/%d restarted, %d pending, %d issues, %s elapsed, %d hidden | %s",
+			"%c %s, %d hidden | %s",
 			loaderFrames[renderer.frameNumber%len(loaderFrames)],
-			counts.restarted,
-			counts.total,
-			counts.pending,
-			counts.failed,
-			renderer.elapsed(),
+			counts.summary(", ", renderer.elapsed()),
 			counts.total,
 			footer,
 		)
 		return []progressLine{{text: text}}
 	}
 
-	header := fmt.Sprintf(
-		"%d/%d restarted | %d pending | %d issues | %s elapsed",
-		counts.restarted,
-		counts.total,
-		counts.pending,
-		counts.failed,
-		renderer.elapsed(),
-	)
+	header := counts.summary(" | ", renderer.elapsed())
 
 	noteCount := 1
 	if counts.pending > 0 {
@@ -341,15 +332,7 @@ func (renderer *restartRenderer) terminalFrame(terminalRows int) []progressLine 
 }
 
 func (renderer *restartRenderer) plainFrame() []progressLine {
-	counts := renderer.counts
-	header := fmt.Sprintf(
-		"Restart progress | %d/%d restarted | %d pending | %d issues | %s elapsed",
-		counts.restarted,
-		counts.total,
-		counts.pending,
-		counts.failed,
-		renderer.elapsed(),
-	)
+	header := "Restart progress | " + renderer.counts.summary(" | ", renderer.elapsed())
 
 	footer := renderer.outcome
 	if footer == "" {
@@ -479,9 +462,21 @@ type progressLine struct {
 type restartRowCounts struct {
 	total       int
 	restarted   int
+	exited      int
 	pending     int
 	failed      int
 	unreachable int
+}
+
+func (counts restartRowCounts) summary(separator string, elapsed time.Duration) string {
+	exited := ""
+	if counts.exited > 0 {
+		exited = fmt.Sprintf("%s%d exited", separator, counts.exited)
+	}
+	return fmt.Sprintf(
+		"%d/%d restarted%s%s%d pending%s%d issues%s%s elapsed",
+		counts.restarted, counts.total, exited, separator, counts.pending, separator, counts.failed, separator, elapsed,
+	)
 }
 
 var loaderFrames = [...]rune{'|', '/', '-', '\\'}
@@ -492,6 +487,8 @@ func countRestartRows(rows []cli.Row) restartRowCounts {
 		switch row.Status {
 		case "restarted":
 			counts.restarted++
+		case "exited":
+			counts.exited++
 		case "accepted", "waiting", "restarting":
 			counts.pending++
 		case "unreachable":

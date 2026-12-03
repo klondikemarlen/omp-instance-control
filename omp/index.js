@@ -8,6 +8,7 @@ import { captureRecoveryCheckpoint } from "../linux/recovery.js"
 import {
   clearRestartObservation,
   recordReplacementOnline,
+  recordRestartExitIntent,
   recordRestartShutdownRejected,
   recordRestartShutdownRequested,
   recordRestartSuppressed,
@@ -235,6 +236,19 @@ export default async function instanceControl(pi) {
     }
 
     runtime.exitRequestedSessionId = request.sessionId
+    // Remember attribution independently of shutdown acceptance and pending-state cleanup.
+    if (
+      runtime.acceptedRestartOperationId &&
+      request.sessionId === activeSessionId &&
+      request.sessionId === runtime.restartOrigin?.sessionId
+    ) {
+      runtime.explicitRestartExit = {
+        operationId: runtime.acceptedRestartOperationId,
+        sessionId: request.sessionId,
+      }
+    } else if (runtime.explicitRestartExit?.sessionId !== request.sessionId) {
+      runtime.explicitRestartExit = undefined
+    }
     revokeEmergencySession(runtime)
     freshLaunch?.invalidate()
     runtime.nativeUpdates?.close()
@@ -253,6 +267,19 @@ export default async function instanceControl(pi) {
       )
     } catch {
       return false
+    }
+  }
+
+  function explicitRestartExitOperation(state, ctx) {
+    const exit = state.explicitRestartExit
+    // OMP releases the proceeding close's signal during teardown. A vetoed
+    // attempt is abandoned with its signal still live, even on a later quit.
+    if (!exit?.closeSignal?.aborted) return
+
+    try {
+      if (exit.sessionId === ctx.sessionManager.getSessionId()) return exit.operationId
+    } catch {
+      // An unavailable session identity cannot prove the exit's attribution.
     }
   }
 
@@ -337,6 +364,7 @@ export default async function instanceControl(pi) {
 
   function clearPendingRestart(state) {
     state.pending = null
+    state.acceptedRestartOperationId = undefined
     state.pendingAction = null
     state.nativeTarget = null
     state.restartOrigin = undefined
@@ -663,6 +691,8 @@ export default async function instanceControl(pi) {
       throw new ProtocolError("RESTART_CANCELED", "Restart was canceled before acknowledgement.")
     }
 
+    state.acceptedRestartOperationId = operationId
+
     return {
       data: {
         state: "accepted",
@@ -791,8 +821,13 @@ export default async function instanceControl(pi) {
     if (isMainTerminal(ctx)) await refreshCompletions(ctx)
   })
 
-  pi.on("session_before_shutdown", (_event, ctx) => {
+  pi.on("session_before_shutdown", (event, ctx) => {
     if (!isMainTerminal(ctx)) return
+    const exit = runtime?.explicitRestartExit
+    if (exit) {
+      if (exit.closeSignal) runtime.explicitRestartExit = undefined
+      else exit.closeSignal = event.signal
+    }
     revokeEmergencySession(runtime)
     freshLaunch?.invalidate()
   })
@@ -855,6 +890,14 @@ export default async function instanceControl(pi) {
           await state.recordWrite
           await state.server.close()
           await state.transport.removeRecord(state.instanceId)
+          const exitOperationId = explicitRestartExitOperation(state, ctx)
+          if (exitOperationId) {
+            // A native POSIX restart execs without emitting the process exit event.
+            process.once("exit", (code) => {
+              if (code === 0)
+                recordRestartExitIntent(state.launch, exitOperationId, state.instanceId)
+            })
+          }
           runtime = undefined
         }
         releaseClaim()

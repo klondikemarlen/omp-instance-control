@@ -6,7 +6,7 @@ Own instance selection, explicit profile/config-root scope, request dispatch, an
 
 Every selected restart requests native-wrapper plus OMP replacement through `restart-wrapper`. Unsupported launchers report their own refusal before shutdown; clients never downgrade to child-only restart. Other selected targets remain independent, and the existing observer verifies correlated live replacements.
 
-`restart_wait.go` and `restart-wait.js` observe accepted operations with read-only status requests and verify a live replacement against both the original instance ID and accepted operation ID. Connection-close and missing-endpoint transitions remain pending; cancellation stops only observation. Native requests accept a context; JavaScript requests accept an AbortSignal so blocked probes can be cancelled without waiting for their socket deadline.
+`restart_wait.go` and `restart-wait.js` observe accepted operations with read-only status requests and verify a live replacement against both the original instance ID and accepted operation ID. A confirmed explicit exit for the same operation and original instance ends observation without counting a restart. Connection-close and missing-endpoint transitions alone remain pending; cancellation stops only observation. Native requests accept a context; JavaScript requests accept an AbortSignal so blocked probes can be cancelled without waiting for their socket deadline.
 
 Restart completion is a live replacement whose `lastRestart` matches the accepted operation and original instance. For ordinary restart, OMP settles work before teardown, and the replacement opens the conversation for input. JSON preserves received metadata, including unknown fields from older peers, without interpreting retired cooperative status.
 

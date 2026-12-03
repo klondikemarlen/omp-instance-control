@@ -13,7 +13,12 @@ import (
 
 const restartPollInterval = 250 * time.Millisecond
 
-// WaitForRestarts observes accepted restart requests until their correlated replacement is live.
+type restartExitEvidence interface {
+	RestartExited(instanceID, operationID string) bool
+}
+
+// WaitForRestarts observes accepted requests until a replacement or explicit exit is confirmed.
+//
 // Progress callbacks borrow read-only rows synchronously; they must not retain or mutate them.
 func WaitForRestarts(ctx context.Context, transport Transport, rows []Row, progress func([]Row)) ([]Row, error) {
 	current := append([]Row(nil), rows...)
@@ -205,7 +210,7 @@ func observeRestart(ctx context.Context, transport Transport, row Row, snapshot 
 		return row
 	}
 	if !originalDiscovered {
-		row.Status = "restarting"
+		observeRestartExit(ctx, transport, &row, operationID)
 		return row
 	}
 	// The launcher accepted an emergency restart; the original adapter may be stalled.
@@ -219,7 +224,7 @@ func observeRestart(ctx context.Context, transport Transport, row Row, snapshot 
 			return row
 		}
 		if isInstanceDisappearing(err) {
-			row.Status = "restarting"
+			observeRestartExit(ctx, transport, &row, operationID)
 			return row
 		}
 		setRestartUnknown(&row, fmt.Errorf("probe original instance: %w", err))
@@ -227,7 +232,7 @@ func observeRestart(ctx context.Context, transport Transport, row Row, snapshot 
 	}
 	if !response.OK {
 		if response.Error != nil && response.Error.Code == "INSTANCE_CLOSING" {
-			row.Status = "restarting"
+			observeRestartExit(ctx, transport, &row, operationID)
 			return row
 		}
 		setRestartUnknown(&row, fmt.Errorf("probe original instance: %s", responseError(response)))
@@ -288,6 +293,19 @@ func responseError(response protocol.Response) string {
 func isInstanceDisappearing(err error) bool {
 	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) ||
 		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF)
+}
+
+func observeRestartExit(ctx context.Context, transport Transport, row *Row, operationID string) {
+	row.Status = "restarting"
+	evidence, supported := transport.(restartExitEvidence)
+	if !supported || ctx.Err() != nil {
+		return
+	}
+	if evidence.RestartExited(row.InstanceID, operationID) && ctx.Err() == nil {
+		row.Status = "exited"
+		row.Error = ""
+		row.ErrorCode = ""
+	}
 }
 
 func setRestartUnknown(row *Row, err error) {
