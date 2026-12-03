@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/klondikemarlen/omp-instance-control/protocol"
@@ -41,11 +42,15 @@ type launchRecord struct {
 	SupportsInstalledWrapperSelection bool                  `json:"supportsInstalledWrapperSelection"`
 	Native                            *nativeImage          `json:"native,omitempty"`
 	PRResume                          *prResumeRequest      `json:"prResume,omitempty"`
+	EmergencyInstanceID               string                `json:"emergencyInstanceId,omitempty"`
 }
 
 type restartRecord struct {
-	OperationID        string `json:"operationId"`
-	PreviousInstanceID string `json:"previousInstanceId"`
+	OperationID          string `json:"operationId"`
+	PreviousInstanceID   string `json:"previousInstanceId"`
+	EmergencySessionID   string `json:"emergencySessionId,omitempty"`
+	EmergencySessionFile string `json:"emergencySessionFile,omitempty"`
+	EmergencyCWD         string `json:"emergencyCwd,omitempty"`
 }
 
 type handoffRecord struct {
@@ -53,6 +58,7 @@ type handoffRecord struct {
 	Token          string                 `json:"token"`
 	OperationID    string                 `json:"operationId"`
 	InstanceID     string                 `json:"instanceId"`
+	Emergency      bool                   `json:"emergency,omitempty"`
 	SessionFile    string                 `json:"sessionFile"`
 	CWD            string                 `json:"cwd"`
 	RestartWrapper bool                   `json:"restartWrapper,omitempty"`
@@ -285,6 +291,20 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		if restartArgsErr != nil && restart == nil {
 			launch.RestartError = restartArgsErr.Error()
 		}
+		var emergency *emergencyLaunch
+		if restartArgsErr == nil {
+			endpointID, err := randomToken()
+			if err != nil {
+				return 1, err
+			}
+			emergency = &emergencyLaunch{
+				directory:  launchDir,
+				token:      token,
+				endpointID: endpointID,
+				scope:      scope,
+			}
+			launch.EmergencyInstanceID = endpointID
+		}
 		if err := os.Remove(handoffPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return 1, err
 		}
@@ -323,7 +343,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			childCWD = cwd
 		}
 		fresh = false
-		child, err := runChild(executable, childArgs, childCWD, childEnv, signals, inheritedFiles)
+		child, err := superviseChild(executable, childArgs, childCWD, childEnv, signals, inheritedFiles, emergency)
 		if pendingReplacement.id.OperationID != "" {
 			online := onlineClear && readRestartMarker(onlinePath) == pendingReplacement.id
 			if !online && !pendingReplacement.saw("replacement-online") {
@@ -343,7 +363,10 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 				observer = restartObserver{}
 			}
 		}
-		childFailed := observer.observeChildFailure("original-child-failed", child, err)
+		if child.emergency != nil {
+			observer = child.emergency.observer(scope)
+		}
+		childFailed := child.emergency == nil && observer.observeChildFailure("original-child-failed", child, err)
 		if err != nil {
 			return 1, err
 		}
@@ -357,7 +380,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			}
 			return 1, err
 		}
-		if child.signal != 0 || child.code != 0 {
+		if child.emergency == nil && (child.signal != 0 || child.code != 0) {
 			return child.code, nil
 		}
 		if prResume != nil {
@@ -368,14 +391,36 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			observer.observe("handoff-invalid", "restart-arguments", &child.code, 0)
 			return 0, nil
 		}
-		handoff, err := readHandoff(handoffPath, token)
-		if errors.Is(err, fs.ErrNotExist) {
-			observer.observe("handoff-invalid", "handoff-missing", &child.code, 0)
-			return 0, nil
-		}
-		if err != nil {
-			observer.observe("handoff-invalid", "handoff-read", &child.code, 0)
-			return 1, err
+		var handoff handoffRecord
+		if child.emergency != nil {
+			restart = child.emergency.restartRecord()
+			session := child.emergency.recovery.session
+			current, err := session.recovery()
+			if err != nil || current != child.emergency.recovery {
+				observer.observe("handoff-invalid", "emergency-recovery-changed", &child.code, child.signal)
+				return 1, errors.New("emergency recovery changed after interruption; refusing to resume")
+			}
+			handoff = handoffRecord{
+				Version:     protocol.Version,
+				Token:       token,
+				OperationID: restart.OperationID,
+				InstanceID:  restart.PreviousInstanceID,
+				SessionFile: session.SessionFile,
+				CWD:         session.CWD,
+			}
+		} else {
+			handoff, err = readHandoff(handoffPath, token)
+			if errors.Is(err, fs.ErrNotExist) {
+				observer.observe("handoff-invalid", "handoff-missing", &child.code, 0)
+				return 0, nil
+			}
+			if err != nil {
+				observer.observe("handoff-invalid", "handoff-read", &child.code, 0)
+				return 1, err
+			}
+			if handoff.Emergency {
+				return 0, nil // A revoked grace handoff cannot act as an ordinary restart.
+			}
 		}
 		if handoff.FreshLaunch != nil {
 			if err := validateFreshLaunchHandoff(handoff, child); err != nil {
@@ -403,11 +448,13 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			observer.observe("handoff-invalid", "handoff-metadata", &child.code, 0)
 			return 1, err
 		}
-		restart = &restartRecord{
-			OperationID:        handoff.OperationID,
-			PreviousInstanceID: handoff.InstanceID,
+		if child.emergency == nil {
+			restart = &restartRecord{
+				OperationID:        handoff.OperationID,
+				PreviousInstanceID: handoff.InstanceID,
+			}
+			observer = observeRestart(scope, *restart)
 		}
-		observer = observeRestart(scope, *restart)
 		if err := validateSessionAndCWD(handoff.SessionFile, handoff.CWD); err != nil {
 			observer.observe("handoff-invalid", "handoff-session", &child.code, 0)
 			return 1, err
@@ -564,48 +611,81 @@ func replaceEnvironment(env []string, updates map[string]string) []string {
 }
 
 type childResult struct {
-	code   int
-	signal syscall.Signal
-	pid    int
-	reaped bool // True only after cmd.Wait completed; early runner errors leave it false.
+	code      int
+	signal    syscall.Signal
+	pid       int
+	reaped    bool // True only after cmd.Wait completed; early runner errors leave it false.
+	emergency *emergencyOperation
 }
 
 func runChild(executable string, args []string, cwd string, env []string, signals <-chan os.Signal, inheritedFiles []*os.File) (childResult, error) {
+	return superviseChild(executable, args, cwd, env, signals, inheritedFiles, nil)
+}
+
+func superviseChild(executable string, args []string, cwd string, env []string, signals <-chan os.Signal, inheritedFiles []*os.File, emergency *emergencyLaunch) (childResult, error) {
 	cmd := exec.Command(executable, args...)
 	cmd.Dir = cwd
 	cmd.Env = env
 	cmd.ExtraFiles = inheritedFiles
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var supervisor *emergencySupervisor
+	var requests <-chan emergencyRequest
+	var deadline <-chan time.Time
+	if emergency != nil {
+		var err error
+		supervisor, err = newEmergencySupervisor(*emergency)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Emergency restart unavailable: %v\n", err)
+		} else {
+			defer supervisor.close()
+			requests = supervisor.endpoint.requests
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return childResult{code: 1}, err
+	}
+	if supervisor != nil {
+		go supervisor.endpoint.serve()
 	}
 	childPID := cmd.Process.Pid
 	childDone := make(chan error, 1)
 	go func() { childDone <- cmd.Wait() }()
 	for {
 		select {
+		case incoming := <-requests:
+			if accepted := supervisor.admit(childPID, incoming, signals); accepted != nil {
+				deadline = accepted
+			}
+		case <-deadline:
+			deadline = supervisor.expire(cmd.Process, signals)
 		case err := <-childDone:
 			select {
 			case received := <-signals:
+				supervisor.reject("interrupted")
 				return childResult{
 					code: 128 + int(received.(syscall.Signal)), signal: received.(syscall.Signal), pid: childPID, reaped: true,
 				}, nil
 			default:
 			}
 			if err == nil {
-				return childResult{pid: childPID, reaped: true}, nil
+				return childResult{pid: childPID, reaped: true, emergency: supervisor.completed(0)}, nil
 			}
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) {
 				if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-					return childResult{
+					result := childResult{
 						code: 128 + int(status.Signal()), signal: status.Signal(), pid: childPID, reaped: true,
-					}, nil
+						emergency: supervisor.completed(status.Signal()),
+					}
+					return result, nil
 				}
+				supervisor.reject("emergency-child-exited")
 				return childResult{code: exitErr.ExitCode(), pid: childPID, reaped: true}, nil
 			}
+			supervisor.reject("emergency-child-wait")
 			return childResult{code: 1, pid: childPID, reaped: true}, err
 		case received := <-signals:
+			supervisor.reject("interrupted")
 			signal := received.(syscall.Signal)
 			if err := cmd.Process.Signal(signal); err != nil && !errors.Is(err, os.ErrProcessDone) {
 				return childResult{code: 1, pid: childPID}, err

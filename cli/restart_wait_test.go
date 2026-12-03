@@ -7,6 +7,7 @@ import (
 	"io"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
@@ -100,6 +101,54 @@ func TestWaitForRestartsCompletesOnlyAfterCorrelatedReplacementIsLive(t *testing
 	}
 	if len(progressStatuses) != 2 || progressStatuses[0] != "waiting" || progressStatuses[1] != "restarted" {
 		t.Fatalf("progress did not report initialization and completion: %#v", progressStatuses)
+	}
+}
+
+func TestEmergencyRestartObservesReplacementWithoutProbingStalledOriginal(t *testing.T) {
+	original := clientRecord("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	const replacementID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	var operationID string
+	discoveryReads := 0
+	transport := restartWaitTransport{
+		readRecords: func() ([]protocol.Record, error) {
+			discoveryReads++
+			if discoveryReads <= 2 {
+				return []protocol.Record{original}, nil
+			}
+			candidate := replacementRecord(replacementID, 11, operationID, original.InstanceID)
+			return []protocol.Record{candidate}, nil
+		},
+		request: func(record protocol.Record, request protocol.Request) (protocol.Response, error) {
+			switch {
+			case request.Action == "restart-now" && record.InstanceID == original.InstanceID:
+				operationID = request.RequestID
+				return statusResponse(request, &protocol.Data{
+					State:       "accepted",
+					OperationID: &operationID,
+				}), nil
+			case request.Action == "status" && record.InstanceID == replacementID:
+				return statusResponse(request, &protocol.Data{
+					InstanceID:  record.InstanceID,
+					PID:         record.PID,
+					State:       "running",
+					LastRestart: record.LastRestart,
+				}), nil
+			default:
+				return protocol.Response{}, fmt.Errorf("unexpected request %q for %s", request.Action, record.InstanceID)
+			}
+		},
+	}
+
+	accepted, err := RestartNowInstances(transport, false, original.InstanceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rows, err := WaitForRestarts(ctx, transport, accepted, nil)
+
+	if err != nil || len(rows) != 1 || rows[0].Status != "restarted" || rows[0].Data.InstanceID != replacementID {
+		t.Fatalf("emergency restart did not observe its replacement: rows=%#v err=%v", rows, err)
 	}
 }
 

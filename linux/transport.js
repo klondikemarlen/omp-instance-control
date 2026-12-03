@@ -344,9 +344,9 @@ function recordPath(directory, instanceId) {
   return path.join(directory, `${instanceId}.json`)
 }
 
-function socketPath(directory, instanceId) {
+function socketPath(directory, instanceId, suffix = ".sock") {
   if (!INSTANCE_ID.test(instanceId ?? "")) throw new Error("Invalid instance identity")
-  const result = path.join(directory, `${instanceId}.sock`)
+  const result = path.join(directory, `${instanceId}${suffix}`)
   if (Buffer.byteLength(result) >= 108) {
     throw new Error(`Unix socket path is too long (${Buffer.byteLength(result)} bytes): ${result}`)
   }
@@ -844,7 +844,16 @@ export async function createTransport(scope, { env = process.env } = {}) {
     const requestValue = validateRequest(request)
     if (requestValue.instanceId !== record.instanceId)
       throw new Error("Request instance does not match target record")
-    const file = socketPath(directory, record.instanceId)
+    const emergency = requestValue.action === "restart-now"
+    if (emergency && !record.emergencyEndpointId) {
+      throw new ProtocolError(
+        "UNSUPPORTED_ACTION",
+        "This launcher does not advertise emergency restart. No restart was requested."
+      )
+    }
+    const file = emergency
+      ? socketPath(directory, record.emergencyEndpointId, ".now")
+      : socketPath(directory, record.instanceId)
     const frame = encodeFrame(requestValue)
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {

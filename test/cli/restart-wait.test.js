@@ -108,6 +108,55 @@ test("when a correlated replacement reuses the original PID, observation complet
   assert.equal(rows[0].data.instanceId, replacement.instanceId)
 })
 
+test("when a launcher accepts restart now, observation never probes the stalled original", async () => {
+  // Arrange
+  const original = makeRecord(ORIGINAL_ID, 42)
+  let replacement
+  let discoveryReads = 0
+  const transport = {
+    async readRecords() {
+      discoveryReads++
+      return discoveryReads <= 2 ? [original] : [replacement]
+    },
+    async request(record, request) {
+      if (request.action === "restart-now" && record.instanceId === ORIGINAL_ID) {
+        replacement = makeRecord(REPLACEMENT_ID, 43, {
+          operationId: request.requestId,
+          previousInstanceId: ORIGINAL_ID,
+        })
+        return {
+          ok: true,
+          data: {
+            state: "accepted",
+            operationId: request.requestId,
+          },
+        }
+      }
+      assert.equal(request.action, "status")
+      assert.equal(record.instanceId, REPLACEMENT_ID)
+      const data = liveStatus(record)
+      return {
+        ok: true,
+        data,
+      }
+    },
+  }
+
+  // Act
+  const accepted = await restartInstances(transport, {
+    instanceId: ORIGINAL_ID,
+    isEmergency: true,
+  })
+  const [result] = await waitForRestarts(transport, accepted, {
+    isEmergency: true,
+    signal: AbortSignal.timeout(2_000),
+  })
+
+  // Assert
+  assert.equal(result.status, "restarted")
+  assert.equal(result.data.instanceId, REPLACEMENT_ID)
+})
+
 test("when replacement metadata does not match, observation ignores the unrelated record", async () => {
   // Arrange
   const original = makeRecord(ORIGINAL_ID, 42)

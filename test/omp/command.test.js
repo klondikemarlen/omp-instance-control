@@ -74,7 +74,7 @@ test("when listing a selected profile, discovery uses its scope and ctx.cwd", as
     )
     assert.deepEqual(
       ui.command.getArgumentCompletions("restart 66666666").map((item) => item.value),
-      []
+      [`restart ${offlineId}`]
     )
 
     // Act
@@ -244,10 +244,13 @@ test("when completion reaches consumed or conflicting choices, only valid next o
   // Arrange
   const { command } = createCommand(createContext(process.cwd()))
   const cases = [
-    [
-      "restart all --json=true --",
-      ["restart all --json=true --profile", "restart all --json=true --no-wait"],
-    ],
+    ["restart ", ["restart now", "restart all"]],
+    ["restart n", ["restart now"]],
+    ["restart all ", ["restart all now"]],
+    ["restart a1 n", ["restart a1 now"]],
+    ["restart now ", []],
+    ["restart all now ", []],
+    ["restart all --json=true --", ["restart all --json=true --profile"]],
     ["restart all -- ", []],
     ["restore checkpoint --history", []],
     ["restore checkpoint --from=", []],
@@ -456,6 +459,9 @@ test("when restart targets or legacy selectors are ambiguous, the command reject
     const ui = createCommand(ctx)
 
     // Act
+    await ui.command.handler("restart all --now", ctx)
+    await ui.command.handler("restart now all", ctx)
+    await ui.command.handler("restart all now now", ctx)
     await ui.command.handler("restart --no-wait", ctx)
     await ui.command.handler(`restart --instance ${"a".repeat(32)}`, ctx)
     await ui.command.handler("restart --all", ctx)
@@ -464,34 +470,42 @@ test("when restart targets or legacy selectors are ambiguous, the command reject
     await ui.command.handler("help unknown", ctx)
 
     // Assert
-    assert.equal(ui.notifications.length, 6)
-    assert.deepEqual(
-      ui.notifications.map((notification) => notification.level),
-      ["error", "error", "error", "error", "error", "error"]
-    )
+    assert.equal(ui.notifications.length, 9)
+    assert.ok(ui.notifications.every(({ level }) => level === "error"))
   } finally {
     await fixture.close()
   }
 })
 
-test("when an explicit restart target is selected, peer options remain available", async () => {
+test("when an explicit peer restarts, slash reports the correlated live replacement", async () => {
   // Arrange
   const fixture = await createFixture()
   try {
     const ctx = createContext(fixture.cwd)
     const scope = getScope({ cwd: ctx.cwd })
     const peerId = "9".repeat(32)
-    const peer = await fixture.addPeer(scope, peerId)
+    const replacementId = "8".repeat(32)
+    const peer = await fixture.addPeer(scope, peerId, ctx.cwd, {
+      async onRestart(request) {
+        await fixture.addPeer(scope, replacementId, ctx.cwd, {
+          lastRestart: {
+            operationId: request.requestId,
+            previousInstanceId: peerId,
+          },
+        })
+      },
+    })
     const ui = createCommand(ctx)
 
     // Act
-    await ui.command.handler(`restart ${peerId} --no-wait --json`, ctx)
+    await ui.command.handler(`restart ${peerId} --json`, ctx)
 
     // Assert
     const rows = JSON.parse(ui.notifications[0].message)
     assert.equal(rows.length, 1)
     assert.equal(rows[0].instanceId, peerId)
-    assert.equal(rows[0].status, "accepted")
+    assert.equal(rows[0].status, "restarted")
+    assert.equal(rows[0].data.instanceId, replacementId)
     assert.equal(peer.requests.filter((request) => request.action === "restart-wrapper").length, 1)
   } finally {
     await fixture.close()
@@ -509,7 +523,7 @@ test("when a slash restart prefix is ambiguous, no peer receives a request", asy
     const ui = createCommand(ctx)
 
     // Act
-    await ui.command.handler("restart ab --no-wait --json", ctx)
+    await ui.command.handler("restart ab now --json", ctx)
 
     // Assert
     assert.deepEqual(JSON.parse(ui.notifications[0].message), [
@@ -590,6 +604,83 @@ test("when /ompi restart runs in a managed session, it targets only that instanc
     assert.match(notifications[0].message, /Restart accepted, not complete/)
     assert.match(notifications[0].message, /another terminal in the same profile and configuration/)
     assert.match(notifications[0].message, /ompi control list --json/)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("when slash restart ends in now without a target, it requests emergency restart for self only", async () => {
+  // Arrange
+  const fixture = await createFixture()
+  try {
+    const ctx = createContext(fixture.cwd)
+    const scope = getScope({
+      cwd: ctx.cwd,
+    })
+    const selfId = "a".repeat(32)
+    const peer = await fixture.addPeer(scope, "b".repeat(32))
+    const selected = await fixture.addPeer(scope, selfId)
+    const requests = []
+    const appTransport = await createTransport(scope)
+    const runtime = {
+      instanceId: selfId,
+      launch: {
+        scope,
+        canRestartWrapper: true,
+      },
+      transport: {
+        readRecords: appTransport.readRecords,
+        async request(record, request) {
+          requests.push([record.instanceId, request.action])
+          return {
+            ok: true,
+            data: {
+              state: "accepted",
+              operationId: request.requestId,
+            },
+          }
+        },
+      },
+    }
+    const ui = createCommand(ctx, {
+      runtime,
+    })
+
+    // Act
+    await ui.command.handler("restart now", ctx)
+
+    // Assert
+    assert.deepEqual(requests, [[selected.record.instanceId, "restart-now"]])
+    assert.deepEqual(peer.requests, [])
+    assert.match(ui.notifications[0].message, /Emergency restart accepted, not complete/)
+    assert.match(ui.notifications[0].message, /Unsaved work may be lost/)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("when refreshing restart candidates, slash discovers registered IDs without a status probe", async () => {
+  // Arrange
+  const fixture = await createFixture()
+  try {
+    const ctx = createContext(fixture.cwd)
+    const scope = getScope({
+      cwd: ctx.cwd,
+    })
+    const peerId = "906e493e".padEnd(32, "a")
+    const peer = await fixture.addPeer(scope, peerId)
+    const ui = createCommand(ctx)
+
+    // Act
+    await ui.refreshCompletions(ctx)
+    const candidates = ui.command.getArgumentCompletions("restart 906e493e")
+
+    // Assert
+    assert.deepEqual(
+      candidates.map(({ value }) => value),
+      [`restart ${peerId}`]
+    )
+    assert.deepEqual(peer.requests, [])
   } finally {
     await fixture.close()
   }

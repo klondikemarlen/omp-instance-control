@@ -358,7 +358,16 @@ func (transport *Transport) Request(ctx context.Context, record protocol.Record,
 	if request.InstanceID != record.InstanceID {
 		return protocol.Response{}, errors.New("Request instance does not match target record")
 	}
-	socket, err := socketPath(transport.directory, record.InstanceID)
+	var socket string
+	var err error
+	if request.Action == "restart-now" {
+		if record.EmergencyEndpointID == "" {
+			return protocol.Response{}, &protocol.Error{Code: "UNSUPPORTED_ACTION", Message: "This launcher does not advertise emergency restart. No restart was requested."}
+		}
+		socket, err = emergencySocketPath(transport.directory, record.EmergencyEndpointID)
+	} else {
+		socket, err = socketPath(transport.directory, record.InstanceID)
+	}
 	if err != nil {
 		return protocol.Response{}, err
 	}
@@ -420,10 +429,18 @@ type AmbiguousError struct {
 func (e *AmbiguousError) Error() string { return e.Message }
 
 func socketPath(directory, instanceID string) (string, error) {
+	return controlSocketPath(directory, instanceID, ".sock")
+}
+
+func emergencySocketPath(directory, endpointID string) (string, error) {
+	return controlSocketPath(directory, endpointID, ".now")
+}
+
+func controlSocketPath(directory, instanceID, suffix string) (string, error) {
 	if !validInstanceID(instanceID) {
 		return "", &protocol.Error{Code: "INVALID_INSTANCE", Message: "Expected a complete per-launch instance ID."}
 	}
-	result := filepath.Join(directory, instanceID+".sock")
+	result := filepath.Join(directory, instanceID+suffix)
 	if len([]byte(result)) >= maxSocketPath {
 		return "", fmt.Errorf("Unix socket path is too long (%d bytes): %s", len([]byte(result)), result)
 	}

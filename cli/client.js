@@ -36,7 +36,10 @@ export async function listInstances(transport) {
   )
 }
 
-export async function restartInstances(transport, { all = false, instanceId } = {}) {
+export async function restartInstances(
+  transport,
+  { all = false, instanceId, isEmergency = false } = {}
+) {
   if (all === Boolean(instanceId)) {
     throw new TypeError("Choose one restart target: an instance ID or all.")
   }
@@ -61,13 +64,13 @@ export async function restartInstances(transport, { all = false, instanceId } = 
     ]
   }
 
+  const action = isEmergency ? "restart-now" : "restart-wrapper"
+
   return Promise.all(
     selected.map(async (record) => {
       try {
-        const response = await transport.request(
-          record,
-          createRequest(record.instanceId, "restart-wrapper")
-        )
+        const request = createRequest(record.instanceId, action)
+        const response = await transport.request(record, request)
         if (!response.ok) {
           return {
             record,
@@ -75,6 +78,17 @@ export async function restartInstances(transport, { all = false, instanceId } = 
             status: "failed",
             error: response.error.message,
             errorCode: response.error.code,
+          }
+        }
+        if (
+          isEmergency &&
+          (response.data?.state !== "accepted" || response.data.operationId !== request.requestId)
+        ) {
+          return {
+            record,
+            instanceId: record.instanceId,
+            status: "unknown",
+            error: "Emergency restart acknowledgement did not match the request.",
           }
         }
         return {

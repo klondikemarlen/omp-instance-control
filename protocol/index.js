@@ -66,10 +66,10 @@ export function validateRequest(value) {
   ) {
     throw new ProtocolError("INVALID_REQUEST", "Expected a bounded nonempty request identifier.")
   }
-  if (!["status", "restart", "restart-wrapper", "send"].includes(value.action)) {
+  if (!["status", "restart", "restart-wrapper", "restart-now", "send"].includes(value.action)) {
     throw new ProtocolError(
       "UNSUPPORTED_ACTION",
-      "Only status, restart, restart-wrapper, and send are supported; resource-only reload is unavailable."
+      "Only status, restart, restart-wrapper, restart-now, and send are supported; resource-only reload is unavailable."
     )
   }
   if (value.action === "send") {

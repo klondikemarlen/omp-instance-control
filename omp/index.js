@@ -22,6 +22,13 @@ import {
   writeRestartHandoff,
 } from "./launcher-context.js"
 import { registerOmpiCommand } from "./command.js"
+import {
+  continueEmergencyRestart,
+  hasEmergencyGrace,
+  matchesEmergencyConversation,
+  publishEmergencySession,
+  revokeEmergencySession,
+} from "./emergency-restart.js"
 import { registerFreshLaunch } from "./fresh-launch.js"
 import { registerPRResumeControl } from "./pr-resume-control.js"
 import { registerPeerMessageRenderer } from "./peer-message.js"
@@ -228,6 +235,7 @@ export default async function instanceControl(pi) {
     }
 
     runtime.exitRequestedSessionId = request.sessionId
+    revokeEmergencySession(runtime)
     freshLaunch?.invalidate()
     runtime.nativeUpdates?.close()
     // Only an origin-session exit keeps matching even if the active session changes.
@@ -284,6 +292,7 @@ export default async function instanceControl(pi) {
   }
 
   function record(ctx) {
+    const restart = runtime.launch.lastRestart
     return {
       version: PROTOCOL_VERSION,
       instanceId: runtime.instanceId,
@@ -295,8 +304,14 @@ export default async function instanceControl(pi) {
       launcherManaged: true,
       state: runtime.pending ? "restart-requested" : "running",
       operationId: runtime.pending ?? null,
-      lastRestart: runtime.launch.lastRestart ?? null,
+      lastRestart:
+        restart?.emergencySessionId && !matchesEmergencyConversation(restart, ctx)
+          ? null
+          : (restart ?? null),
       ...(runtime.launch.restoreId ? { restoreId: runtime.launch.restoreId } : {}),
+      ...(runtime.launch.emergencyInstanceId
+        ? { emergencyEndpointId: runtime.launch.emergencyInstanceId }
+        : {}),
     }
   }
 
@@ -347,6 +362,15 @@ export default async function instanceControl(pi) {
         freshLaunch?.isCommitted() ||
         hasMatchingExitRequest(state, state.ctx)
       ) {
+        return false
+      }
+
+      if (
+        state.pendingAction === "restart-now" &&
+        !hasEmergencyGrace(state, state.ctx, operationId)
+      ) {
+        state.refusedRestartOperationId = operationId
+        clearPendingRestart(state)
         return false
       }
 
@@ -588,6 +612,15 @@ export default async function instanceControl(pi) {
     }
 
     assertRestartContext(state, origin)
+    if (
+      request.action === "restart-now" &&
+      (!state.emergencySession || !hasEmergencyGrace(state, ctx, request.requestId))
+    ) {
+      throw new ProtocolError(
+        "WRONG_ENDPOINT",
+        "Emergency restart requires the owning launcher's current operation."
+      )
+    }
     if (state.pending && !isOriginContext(state, state.ctx)) {
       throw new ProtocolError(
         "RESTART_CONTEXT_CHANGED",
@@ -677,6 +710,16 @@ export default async function instanceControl(pi) {
         cwd: ctx.cwd,
         scopeId: scope.id,
       }
+      if (
+        launch.lastRestart?.emergencySessionId &&
+        !matchesEmergencyConversation(launch.lastRestart, ctx)
+      ) {
+        launch.lastRestart = null
+        ctx.ui.notify(
+          "Emergency restart reopened a different conversation. Completion and continuation withheld.",
+          "error"
+        )
+      }
       runtime = {
         launch: { ...launch, scope },
         transport: await createTransport(scope),
@@ -689,13 +732,15 @@ export default async function instanceControl(pi) {
       }
 
       const state = runtime
+      publishEmergencySession(state, ctx)
       await recordLaunchRegistration(launch, scope, state.instanceId)
       state.server = await state.transport.serve(state.instanceId, handleRequest, (error) =>
         ctx.ui.notify(`Instance control: ${error.message}`, "error")
       )
       await refresh(ctx)
       if (runtime === state && !state.closing) {
-        recordReplacementOnline(state.launch)
+        if (record(state.ctx).lastRestart) recordReplacementOnline(state.launch)
+        continueEmergencyRestart(pi, state, state.ctx)
       }
       await refreshCompletions(ctx)
       ctx.ui.setStatus("instance-control", `instance ${runtime.instanceId.slice(0, 8)}`)
@@ -722,12 +767,20 @@ export default async function instanceControl(pi) {
     }
   })
 
+  for (const event of ["session_before_switch", "session_before_branch"]) {
+    pi.on(event, (_event, ctx) => {
+      if (isMainTerminal(ctx)) revokeEmergencySession(runtime)
+    })
+  }
+
   pi.on("session_switch", async (_event, ctx) => {
+    if (runtime && isMainTerminal(ctx)) publishEmergencySession(runtime, ctx)
     if (isMainTerminal(ctx)) freshLaunch?.invalidate()
     await refresh(ctx)
     if (isMainTerminal(ctx)) await refreshCompletions(ctx)
   })
   pi.on("session_branch", async (_event, ctx) => {
+    if (runtime && isMainTerminal(ctx)) publishEmergencySession(runtime, ctx)
     if (isMainTerminal(ctx)) freshLaunch?.invalidate()
     await refresh(ctx)
     if (isMainTerminal(ctx)) await refreshCompletions(ctx)
@@ -737,11 +790,11 @@ export default async function instanceControl(pi) {
     if (isMainTerminal(ctx)) await refreshCompletions(ctx)
   })
 
-  if (freshLaunch) {
-    pi.on("session_before_shutdown", (_event, ctx) => {
-      if (isMainTerminal(ctx)) freshLaunch.invalidate()
-    })
-  }
+  pi.on("session_before_shutdown", (_event, ctx) => {
+    if (!isMainTerminal(ctx)) return
+    revokeEmergencySession(runtime)
+    freshLaunch?.invalidate()
+  })
 
   pi.on("session_shutdown", async (_event, ctx) => {
     if (ctx.agent.kind !== "main") return
@@ -749,6 +802,7 @@ export default async function instanceControl(pi) {
       try {
         const state = runtime
         if (isMainTerminal(ctx)) {
+          revokeEmergencySession(state)
           state.closing = true
           state.nativeUpdates?.close()
           if (freshLaunch?.isCommitted()) {
@@ -772,9 +826,18 @@ export default async function instanceControl(pi) {
             return
           }
 
+          if (
+            state.pendingAction === "restart-now" &&
+            !hasEmergencyGrace(state, ctx, state.pending)
+          ) {
+            suppressRestart(state)
+            return
+          }
+
           if (persistence === "persisted") {
             writeRestartHandoff(state.launch, state.pending, state.instanceId, ctx, {
               restartWrapper: state.pendingAction === "restart-wrapper",
+              emergency: state.pendingAction === "restart-now",
               nativeTarget: state.nativeTarget,
             })
           }

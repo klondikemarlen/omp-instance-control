@@ -34,6 +34,7 @@ export async function readLauncherContext(env = process.env) {
   if (typeof launch.extensionPath !== "string" || !path.isAbsolute(launch.extensionPath)) {
     throw new ProtocolError("INVALID_LAUNCHER", "Launcher extension path is invalid.")
   }
+  if (launch.emergencyInstanceId !== undefined) validateInstanceId(launch.emergencyInstanceId)
   if (launch.canRestartWrapper !== undefined && typeof launch.canRestartWrapper !== "boolean") {
     throw new ProtocolError("INVALID_LAUNCHER", "Launcher wrapper-restart capability is invalid.")
   }
@@ -142,7 +143,7 @@ export function writeRestartHandoff(
   operationId,
   instanceId,
   ctx,
-  { restartWrapper = false, nativeTarget } = {}
+  { restartWrapper = false, nativeTarget, emergency = false } = {}
 ) {
   if (process.ppid !== launch.pid) {
     throw new ProtocolError("LAUNCHER_GONE", "The owning launcher is no longer attached.")
@@ -166,6 +167,7 @@ export function writeRestartHandoff(
     cwd: ctx.cwd,
   }
   if (restartWrapper) handoff.restartWrapper = true
+  if (emergency) handoff.emergency = true
   if (nativeTarget) handoff.nativeTarget = nativeTarget
   writeLaunchHandoff(launch, handoff)
 }

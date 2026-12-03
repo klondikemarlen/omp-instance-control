@@ -50,7 +50,7 @@ async function createFixture() {
       scope,
       instanceId,
       peerCwd = cwd,
-      { ompVersion, sendContext, sessionTitle } = {}
+      { ompVersion, sendContext, sessionTitle, lastRestart = null, onRestart } = {}
     ) {
       const transport = await createTransport(scope)
       const record = {
@@ -64,7 +64,7 @@ async function createFixture() {
         launcherManaged: true,
         state: "running",
         operationId: null,
-        lastRestart: null,
+        lastRestart,
       }
       await transport.writeRecord(record)
       const requests = []
@@ -93,6 +93,7 @@ async function createFixture() {
             },
           }
         }
+        await onRestart?.(request)
         return {
           data: {
             state: "accepted",

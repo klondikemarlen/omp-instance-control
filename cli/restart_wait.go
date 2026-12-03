@@ -208,6 +208,10 @@ func observeRestart(ctx context.Context, transport Transport, row Row, snapshot 
 		row.Status = "restarting"
 		return row
 	}
+	// The launcher accepted an emergency restart; the original adapter may be stalled.
+	if row.isEmergency {
+		return row
+	}
 
 	response, err := requestStatus(ctx, transport, source)
 	if err != nil {

@@ -19,12 +19,10 @@ import { listRecoveryCheckpoints, listRecoverySlotIds } from "../linux/recovery.
 import { recordSlashUsage } from "../linux/usage.js"
 import { createRestoreCommand, getRestoreScope } from "./recovery-command.js"
 import { resumePullRequest, RESUME_HELP } from "./pr-resume.js"
-import { requestWrapperRestart } from "./restart.js"
+import { observationSignal, requestWrapperRestart, selfRestartMessage } from "./restart.js"
 
 const COMMAND = "ompi"
 const PROGRESS_WIDGET = "ompi-restart-progress"
-const SELF_RESTART_ACCEPTED =
-  "Restart accepted, not complete. OMP may still be settling work. From another terminal in the same profile and configuration, check `ompi control list --json`."
 const ACTION_COMPLETIONS = [
   "list",
   "restart",
@@ -54,7 +52,7 @@ const RESTORE_OPERATIONS = [
 const RESTORE_LIST_COMPLETIONS = ["--json", "--from", "--profile"]
 const RESTORE_SAVE_COMPLETIONS = ["--instance", "--profile"]
 const RESTORE_HISTORY_COMPLETIONS = ["--json", "--profile"]
-const RESTART_COMPLETIONS = ["--profile", "--json", "--no-wait"]
+const RESTART_TARGET = /^(?:all|[a-f0-9]{1,32})$/
 
 const SEND_COMPLETIONS = ["--profile", "--json"]
 
@@ -67,7 +65,7 @@ function isMainTerminal(ctx) {
   return ctx.agent.kind === "main" && ctx.mode === "tui"
 }
 
-const BOOLEAN_OPTIONS = new Set(["json", "no-wait", "help", "version"])
+const BOOLEAN_OPTIONS = new Set(["json", "help", "version"])
 const TRUE_VALUES = new Set(["1", "t", "T", "TRUE", "true", "True"])
 const FALSE_VALUES = new Set(["0", "f", "F", "FALSE", "false", "False"])
 
@@ -151,7 +149,6 @@ function parseOmpiArguments(args) {
       from: { type: "string" },
       profile: { type: "string" },
       json: { type: "boolean" },
-      "no-wait": { type: "boolean" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean" },
     },
@@ -286,15 +283,15 @@ function parseOmpiArguments(args) {
   }
 
   if (positionals[0] === "restart") {
-    const target = positionals[1]
+    const [, first, second] = positionals
+    const target = first === "now" ? undefined : first
+    const isEmergency = first === "now" || second === "now"
     if (
-      positionals.length > 2 ||
-      [...present].some(
-        (name) => !["profile", "json", "no-wait", "help", "version"].includes(name)
-      ) ||
-      parsed.values.instance !== undefined
+      positionals.length > 3 ||
+      (second !== undefined && (first === "now" || second !== "now")) ||
+      [...present].some((option) => !["profile", "json", "help", "version"].includes(option))
     ) {
-      throw new Error("Usage: /ompi restart [ID|all] [--profile NAME] [--json] [--no-wait]")
+      throw new Error("Usage: /ompi restart [ID|all] [now] [--profile NAME] [--json]")
     }
     if (parsed.values.help) {
       return { action: "help", helpTarget: "restart", values: parsed.values, present }
@@ -303,17 +300,26 @@ function parseOmpiArguments(args) {
       return { action: "version", values: parsed.values, present }
     }
     if (!target) {
-      if (["profile", "json", "no-wait"].some((option) => present.has(option))) {
+      if (["profile", "json"].some((option) => present.has(option))) {
         throw new Error("Peer restart options require an ID or all target.")
       }
-      return { action: "restart-wrapper", values: parsed.values, present }
+      return {
+        action: "restart-wrapper",
+        isEmergency,
+        values: parsed.values,
+      }
     }
-    if (target !== "all" && !/^[a-f0-9]{1,32}$/.test(target)) {
+    if (!RESTART_TARGET.test(target)) {
       throw new Error(
         "Restart target must be 'all' or a 1-32 character lowercase hexadecimal instance ID prefix."
       )
     }
-    return { action: "restart", target, values: parsed.values, present }
+    return {
+      action: "restart",
+      target,
+      isEmergency,
+      values: parsed.values,
+    }
   }
 
   const action = positionals[0]
@@ -616,26 +622,42 @@ function getArgumentCompletions(
     )
   }
   if (context.pendingValue) return []
-  if (context.positionals.length > (command === "restart" ? 1 : 0)) return []
-  if (command === "restart" && context.positionals.length === 0 && !tokenPrefix.startsWith("-")) {
-    return completionValues(
-      [
-        completionItem("all"),
-        ...[...scopeInstanceIds(completionIds, cwd, completedTokens)].map((id) =>
-          completionItem(id)
-        ),
-      ],
-      completedTokens,
-      tokenPrefix
-    )
+
+  if (command === "restart") {
+    const [target, modifier] = context.positionals
+    if (
+      context.positionals.length > 2 ||
+      (target !== undefined && target !== "now" && !RESTART_TARGET.test(target)) ||
+      (modifier !== undefined && (target === "now" || modifier !== "now")) ||
+      [...context.options].some((option) => option !== "profile" && option !== "json")
+    ) {
+      return []
+    }
+    if (!tokenPrefix.startsWith("-")) {
+      let candidates = []
+      if (target === undefined) {
+        const ids = scopeInstanceIds(completionIds, cwd, completedTokens)
+        candidates = ["all", ...ids]
+        if (context.options.size === 0) candidates.unshift("now")
+      } else if (target !== "now" && modifier === undefined) {
+        candidates = ["now"]
+      }
+      return completionValues(
+        candidates.map((value) => completionItem(value)),
+        completedTokens,
+        tokenPrefix
+      )
+    }
+  } else if (context.positionals.length > 0) {
+    return []
   }
   if (!tokenPrefix.startsWith("-")) return []
+  if (command === "restart" && context.positionals[0] === "now") return []
 
-  const candidates = command === "restart" ? RESTART_COMPLETIONS : LIST_COMPLETIONS
   return completionValues(
-    candidates
-      .filter((option) => !context.options.has(option.slice(2)))
-      .map((value) => completionItem(value)),
+    LIST_COMPLETIONS.filter((option) => !context.options.has(option.slice(2))).map((value) =>
+      completionItem(value)
+    ),
     completedTokens,
     tokenPrefix
   )
@@ -676,16 +698,8 @@ function getSendCompletions(completedTokens, tokenPrefix, completionIds, profile
   )
 }
 
-function replaceCompletionIds(scope, rows, completionIds) {
-  completionIds.set(
-    scope.id,
-    new Set(
-      rows
-        .filter((row) => row.status === "online")
-        .map((row) => row.record?.instanceId)
-        .filter(Boolean)
-    )
-  )
+function replaceCompletionIds(scope, records, completionIds) {
+  completionIds.set(scope.id, new Set(records.map((record) => record.instanceId)))
 }
 
 function rowsFromProgress(rows, watchedRows) {
@@ -855,18 +869,33 @@ export function registerOmpiCommand(
     let scope
     let restoreScope
     try {
-      scope = getScope({ cwd: ctx.cwd, profile: normalizeProfile(profile) })
+      scope = getScope({
+        cwd: ctx.cwd,
+        profile: normalizeProfile(profile),
+      })
       restoreScope = getRestoreScope(profile, getRuntime()?.launch.scope)
       const profiles = await refreshProfileNames(scope)
-      await refreshSavedNameCompletions(profiles)
-      const transport = await createTransport(scope)
-      const rows = await listInstances(transport)
-      replaceCompletionIds(scope, rows, completionIds)
-      if (restoreScope.id !== scope.id) {
-        const restoreTransport = await createTransport(restoreScope)
-        const restoreRows = await listInstances(restoreTransport)
-        replaceCompletionIds(restoreScope, restoreRows, completionIds)
+      const scopes = new Map([
+        [scope.id, scope],
+        [restoreScope.id, restoreScope],
+      ])
+      for (const profile of profiles) {
+        const selectedScope = getScope({
+          cwd: ctx.cwd,
+          profile,
+        })
+        scopes.set(selectedScope.id, selectedScope)
       }
+      const refreshDiscovery = [...scopes.values()].map(async (selectedScope) => {
+        try {
+          const transport = await createTransport(selectedScope)
+          const records = await transport.readRecords()
+          replaceCompletionIds(selectedScope, records, completionIds)
+        } catch {
+          completionIds.delete(selectedScope.id)
+        }
+      })
+      await Promise.all([...refreshDiscovery, refreshSavedNameCompletions(profiles)])
     } catch {
       if (scope) {
         completionIds.set(scope.id, new Set())
@@ -901,14 +930,14 @@ export function registerOmpiCommand(
       completionCwd = ctx.cwd
 
       try {
-        const { action, operation, name, helpTarget, target, message, values } =
+        const { action, operation, name, helpTarget, target, message, isEmergency, values } =
           parseOmpiArguments(args)
         if (action === "help") {
           const help = {
             root: [
               "Usage: /ompi COMMAND",
               "list                 Show participating terminals",
-              "restart [ID|all]      Restart this terminal, one peer, or all in scope",
+              "restart [ID|all] [now]  Restart this terminal, one peer, or all in scope",
               "send ID MESSAGE      Queue a follow-up message for a peer",
               "steer ID MESSAGE     Redirect a peer's active work with a message",
               "restore [NAME]       Choose a recoverable conversation",
@@ -934,12 +963,12 @@ export function registerOmpiCommand(
               "Submitted means handed to OMP's message API, not processed or completed.",
             ],
             restart: [
-              "Usage: /ompi restart [ID|all] [--profile NAME] [--json] [--no-wait]",
+              "Usage: /ompi restart [ID|all] [now] [--profile NAME] [--json]",
               "ID may be a unique 1-32 character lowercase hexadecimal instance-ID prefix.",
-              "Every target replaces its native ompi wrapper and OMP using the installed code.",
               "With no target, select only this terminal.",
-              "Restarts inject zero model messages. OMP settles active work and typed instructions queued while busy before the session reopens for input.",
-              "Explicit exit suppresses relaunch. Ctrl-C in a restart progress view stops observation only.",
+              "Without now, OMP settles active and queued work without sending a message, then replaces the native wrapper and OMP. Explicit exit suppresses relaunch.",
+              "With now, the same wrapper interrupts and reloads OMP and its plugins, then continues the unfinished request. Unsaved work may be lost.",
+              "Ctrl-C in a restart progress view stops observation only.",
             ],
             cleanup: ["Usage: /ompi cleanup [--profile NAME] [--json]"],
             resume: RESUME_HELP,
@@ -1021,8 +1050,10 @@ export function registerOmpiCommand(
         }
 
         if (action === "restart-wrapper") {
-          await requestWrapperRestart(getRuntime())
-          ctx.ui.notify(SELF_RESTART_ACCEPTED, "info")
+          await requestWrapperRestart(getRuntime(), {
+            isEmergency,
+          })
+          ctx.ui.notify(selfRestartMessage(isEmergency), "info")
           return
         }
 
@@ -1036,7 +1067,11 @@ export function registerOmpiCommand(
 
         if (action === "list") {
           const rows = await listInstances(transport)
-          replaceCompletionIds(scope, rows, completionIds)
+          replaceCompletionIds(
+            scope,
+            rows.map((row) => row.record),
+            completionIds
+          )
           await refreshProfileNames(scope)
           notifyRows(ctx, rows, values.json === true, formatListRows)
           return
@@ -1064,27 +1099,30 @@ export function registerOmpiCommand(
           }
           return
         }
+
+        const runtime = getRuntime()
+        const ownInstanceId = runtime?.launch.scope.id === scope.id ? runtime.instanceId : null
         const rows = await restartInstances(transport, {
           all: target === "all",
           instanceId: target === "all" ? undefined : target,
+          isEmergency,
         })
-        const runtime = getRuntime()
-        const selfRow =
-          runtime?.launch.scope.id === scope.id
-            ? rows.find((row) => row.instanceId === runtime.instanceId)
-            : undefined
+        const selfRow = ownInstanceId && rows.find((row) => row.instanceId === ownInstanceId)
         let finalRows = rows
         let observationMessage
 
-        if (selfRow) {
-          observationMessage =
-            selfRow.status === "accepted"
-              ? SELF_RESTART_ACCEPTED
-              : `This instance was selected, but its restart outcome is ${selfRow.status}; this terminal cannot observe its own relaunch.`
-        } else if (values["no-wait"] !== true) {
+        if (selfRow && ["accepted", "unknown"].includes(selfRow.status)) {
+          if (selfRow.status === "unknown") {
+            observationMessage =
+              "The restart acknowledgement is unknown; this terminal cannot observe its own relaunch."
+          } else {
+            observationMessage = selfRestartMessage(isEmergency)
+          }
+        } else {
           const acceptedRows = rows.filter((row) => row.status === "accepted")
           if (acceptedRows.length > 0) {
             const controller = new AbortController()
+            const signal = observationSignal(controller.signal, isEmergency)
             let lastProgress = rows.map((row) => ({
               ...row,
               status: row.status === "accepted" ? "waiting" : row.status,
@@ -1102,7 +1140,8 @@ export function registerOmpiCommand(
             const animation = setInterval(renderProgress, 125)
             try {
               const watchedRows = await waitForRestarts(transport, acceptedRows, {
-                signal: controller.signal,
+                signal,
+                isEmergency,
                 onProgress(progressRows) {
                   lastProgress = rowsFromProgress(
                     rows,
@@ -1117,9 +1156,22 @@ export function registerOmpiCommand(
               }
             } catch (error) {
               finalRows = rowsFromProgress(rows, lastProgress)
-              observationMessage = controller.signal.aborted
-                ? "Restart observation cancelled; accepted restart requests remain active."
-                : `Restart requests were accepted, but observation stopped: ${error.message}`
+              if (controller.signal.aborted) {
+                observationMessage =
+                  "Restart observation cancelled; accepted restart requests remain active."
+              } else if (signal.aborted) {
+                observationMessage =
+                  "Emergency restart observation timed out without confirming every replacement."
+                for (const row of finalRows) {
+                  if (row.status === "waiting" || row.status === "restarting") {
+                    row.status = "unknown"
+                    row.error =
+                      "Emergency restart observation timed out before confirming this replacement."
+                  }
+                }
+              } else {
+                observationMessage = `Restart requests were accepted, but observation stopped: ${error.message}`
+              }
             } finally {
               clearInterval(animation)
               stopListening()
@@ -1129,6 +1181,9 @@ export function registerOmpiCommand(
         }
 
         notifyRows(ctx, finalRows, values.json === true)
+        if (isEmergency && !observationMessage && rows.some((row) => row.status === "accepted")) {
+          observationMessage = "Emergency restart may lose unsaved work."
+        }
         if (observationMessage) {
           ctx.ui.notify(observationMessage, "warning")
         }

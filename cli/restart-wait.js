@@ -14,7 +14,7 @@ const INSTANCE_DISAPPEARING_CODES = new Set([
 
 // Progress rows are borrowed synchronously. Callbacks must not retain or mutate
 // rows or the raw response data they reference.
-export async function waitForRestarts(transport, rows, { signal, onProgress } = {}) {
+export async function waitForRestarts(transport, rows, { signal, onProgress, isEmergency } = {}) {
   const currentRows = rows.map((row) => ({ ...row }))
   for (const row of currentRows) {
     if (row.status === "accepted") {
@@ -57,7 +57,7 @@ export async function waitForRestarts(transport, rows, { signal, onProgress } = 
       const before = currentRows[index]
       const updated = { ...before }
       try {
-        await observeRestart(transport, updated, snapshot, signal)
+        await observeRestart(transport, updated, snapshot, signal, isEmergency)
       } catch (error) {
         if (restartRowChanged(before, updated)) {
           currentRows[index] = updated
@@ -167,7 +167,7 @@ function indexRestartRecords(records) {
   return { byInstanceId, replacementsByOperation }
 }
 
-async function observeRestart(transport, row, snapshot, signal) {
+async function observeRestart(transport, row, snapshot, signal, isEmergency) {
   const operationId = row[RESTART_OPERATION_ID] || restartOperationId(row.data)
   if (!operationId) {
     setRestartUnknown(row, "restart acknowledgement did not include an operation ID")
@@ -233,6 +233,8 @@ async function observeRestart(transport, row, snapshot, signal) {
     row.status = "restarting"
     return row
   }
+  // The launcher accepted an emergency restart; the original adapter may be stalled.
+  if (isEmergency) return
 
   let response
   try {

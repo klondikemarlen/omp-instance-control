@@ -126,11 +126,12 @@ _ompi_control_completion()
         esac
     done
 
-    local options='--profile --json' operation=${positionals[0]} needs_argument=false
+    local options='--profile --json' operation=${positionals[0]-} needs_argument=false
     [[ $action == list ]] && options+=' --query'
     if [[ $action == restart ]]; then
-        options+=' --no-wait'
-        (( ${#positionals[@]} > 1 )) && return 0
+        (( ${#positionals[@]} > 2 )) && return 0
+        [[ -z $operation || $operation == all || $operation =~ ^[a-f0-9]{1,32}$ ]] || return 0
+        (( ${#positionals[@]} < 2 )) || [[ ${positionals[1]} == now ]] || return 0
     elif [[ $action == resume ]]; then
         options='--profile'
         (( ${#positionals[@]} > 1 )) && return 0
@@ -191,7 +192,14 @@ _ompi_control_completion()
     [[ -n $pending ]] && return 0
     if [[ $cur != -* ]]; then
         if [[ $action == restart && ${#positionals[@]} == 0 ]]; then
-            mapfile -t COMPREPLY < <(compgen -W 'all' -- "$cur")
+            local id
+            local -a restart_targets=(all)
+            while read -r id; do
+                [[ $id =~ ^[a-f0-9]{32}$ ]] && restart_targets+=("$id")
+            done < <(command ompi control _restart-targets "${profile_arguments[@]}" 2>/dev/null)
+            mapfile -t COMPREPLY < <(compgen -W "${restart_targets[*]}" -- "$cur")
+        elif [[ $action == restart && ${#positionals[@]} == 1 ]]; then
+            mapfile -t COMPREPLY < <(compgen -W 'now' -- "$cur")
         elif [[ $action == restore && ( ${#positionals[@]} == 0 || ( $operation == name && ${#positionals[@]} == 1 ) ) ]]; then
             local position saved_name _remainder
             local verbs='list history checkpoint export slot from save name'

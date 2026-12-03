@@ -3,6 +3,7 @@ import { accessSync, constants, realpathSync, statSync, writeSync } from "node:f
 import path from "node:path"
 
 import { PROTOCOL_VERSION } from "../protocol/index.js"
+import { revokeEmergencySession } from "./emergency-restart.js"
 import { writeLaunchHandoff } from "./launcher-context.js"
 
 const EVENT_PREFIX = "omp-instance-control:fresh-launch:"
@@ -110,6 +111,7 @@ export function registerFreshLaunch(pi, launch, getRuntime, { processEvents = pr
         throw new Error("The approved directory changed after preparation.")
       }
 
+      revokeEmergencySession(state)
       request.committed = true
       state.ctx.shutdown()
     } catch (error) {
