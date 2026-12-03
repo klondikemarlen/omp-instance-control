@@ -3,7 +3,7 @@
 ## 5.0.0 - 2026-12-02
 
 - Use `ompi control restart ID|all now` from another terminal when a plugin stalls. The confirmed replacement continues from the saved conversation; unsaved work and drafts may be lost. `/ompi restart now` selects the invoking terminal.
-- Remove `--no-wait`. A shell tool inside a selected terminal now returns acceptance without waiting for its own shutdown. Normal restart remains graceful and message-free.
+- Remove `--no-wait`. A shell tool no longer waits for its own session to restart if it accepted or its acknowledgement is unknown. Normal restart remains graceful and message-free.
 
 ## 4.2.3 - 2026-12-02
 
