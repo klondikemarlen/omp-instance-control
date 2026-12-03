@@ -232,6 +232,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 	handoffPath := filepath.Join(launchDir, "handoff.json")
 	observationPath := filepath.Join(launchDir, restartObservationFilename)
 	onlinePath := filepath.Join(launchDir, restartOnlineFilename)
+	exitIntentPath := filepath.Join(launchDir, restartExitIntentFilename)
 	executable := os.Getenv(ompExecutableEnv)
 	if executable == "" {
 		executable = "omp"
@@ -315,6 +316,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		// a diagnostic marker left by a previous child if clearing it fails.
 		observationClear := clearRestartMarker(observationPath)
 		onlineClear := clearRestartMarker(onlinePath)
+		exitIntentClear := clearRestartMarker(exitIntentPath)
 
 		currentArgs := args
 		if resumeFile != "" {
@@ -374,6 +376,10 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		if !child.reaped {
 			return 1, errors.New("OMP child completion was not verified")
 		}
+		var exitIntent restartExitIntent
+		if exitIntentClear && child.emergency == nil && child.signal == 0 && child.code == 0 {
+			exitIntent = readRestartExitIntent(exitIntentPath, token, scope, child.pid)
+		}
 		if err := cleanupLaunchRegistrations(launchDir, token, scope, child.pid); err != nil {
 			if !childFailed {
 				observer.observe("original-child-failed", "registration-cleanup", &child.code, 0)
@@ -411,6 +417,10 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		} else {
 			handoff, err = readHandoff(handoffPath, token)
 			if errors.Is(err, fs.ErrNotExist) {
+				if exitIntent.OperationID != "" {
+					publishRestartExit(scope, exitIntent)
+					return 0, nil
+				}
 				observer.observe("handoff-invalid", "handoff-missing", &child.code, 0)
 				return 0, nil
 			}

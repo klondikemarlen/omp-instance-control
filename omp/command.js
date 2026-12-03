@@ -770,13 +770,7 @@ function notifyCleanup(ctx, results, json) {
     if (result.status === "preserved") continue
 
     const line = `${result.instanceId.slice(0, 12)} ${result.status}: ${result.reason}`
-    lines.push(
-      line.replace(
-        // eslint-disable-next-line no-control-regex -- Escape untrusted terminal control bytes.
-        /[\u0000-\u001f\u007f-\u009f]/g,
-        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
-      )
-    )
+    lines.push(safeTerminalText(line))
   }
   if (results.some((result) => result.status === "preserved")) {
     lines.push(
@@ -800,6 +794,9 @@ function renderPeerProgress(ctx, rows, started, frame) {
     } else if (row.status === "restarted") {
       marker = "+"
       color = "success"
+    } else if (row.status === "exited") {
+      marker = "·"
+      color = "dim"
     }
 
     const line = `${marker} ${formatRows([row])}`
@@ -1151,7 +1148,9 @@ export function registerOmpiCommand(
                 },
               })
               finalRows = rowsFromProgress(rows, watchedRows)
-              if (watchedRows.some((row) => row.status === "restarted")) {
+              if (
+                watchedRows.some((row) => row.status === "restarted" || row.status === "exited")
+              ) {
                 await refreshCompletionIds(ctx, values.profile)
               }
             } catch (error) {

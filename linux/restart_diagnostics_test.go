@@ -113,6 +113,17 @@ func TestSuppressedRestartDoesNotBecomeMissingHandoff(t *testing.T) {
 		t.Fatalf("launch outcome = (%d, %v)", code, err)
 	}
 	assertRestartSnapshot(t, snapshot, "restart-suppressed", "", "")
+	scope, err := protocol.GetScope("", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, err := NewTransport(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport.RestartExited(fakePreviousInstance, fakeRestartDigest) {
+		t.Fatal("generic restart suppression confirmed an explicit exit")
+	}
 }
 
 func TestLaunchRejectsMarkerThatIsNotPrivate(t *testing.T) {

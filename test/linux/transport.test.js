@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { channel } from "node:diagnostics_channel"
 import fsPromises from "node:fs/promises"
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, chmod } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile, chmod } from "node:fs/promises"
 import http from "node:http"
 import net from "node:net"
 import os from "node:os"
@@ -55,6 +56,62 @@ function makeRequest(instanceId = INSTANCE_A, requestId = "request-1") {
 function transportFor(root, scope) {
   return createTransport(scope, { env: { ...process.env, XDG_RUNTIME_DIR: root } })
 }
+
+function restartExitReceiptPath(transport, instanceId, operationId) {
+  const digest = createHash("sha256").update(operationId).digest("hex")
+  return path.join(transport.directory, "restart-exits-v1", `${instanceId}-${digest}.json`)
+}
+
+test("restart exit receipts are scoped and independently readable by multiple observers", async () => {
+  const root = await createRoot()
+  const transport = await transportFor(root, SCOPE_A)
+  const otherObserver = await transportFor(root, SCOPE_A)
+  const otherScope = await transportFor(root, SCOPE_B)
+  const operationId = "exact operation 🔒"
+  const file = restartExitReceiptPath(transport, INSTANCE_A, operationId)
+  await writePrivateJson(file, {
+    version: 1,
+    scope: SCOPE_A.id,
+    instanceId: INSTANCE_A,
+    operationId,
+  })
+
+  assert.equal(await transport.restartExited(INSTANCE_A, operationId), true)
+  assert.equal(await otherObserver.restartExited(INSTANCE_A, operationId), true)
+  assert.equal(await otherScope.restartExited(INSTANCE_A, operationId), false)
+  assert.equal(await transport.restartExited(INSTANCE_B, operationId), false)
+  assert.equal(await transport.restartExited(INSTANCE_A, "a different operation"), false)
+})
+
+test("malformed, stale, and public exit receipts do not prove completion", async () => {
+  const root = await createRoot()
+  const transport = await transportFor(root, SCOPE_A)
+  const operationId = "operation"
+  const file = restartExitReceiptPath(transport, INSTANCE_A, operationId)
+  const receipt = {
+    version: 1,
+    scope: SCOPE_A.id,
+    instanceId: INSTANCE_A,
+    operationId,
+  }
+  await writePrivateJson(file, {
+    ...receipt,
+    scope: SCOPE_B.id,
+  })
+  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
+
+  await writeFile(file, "not JSON")
+  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
+
+  await writePrivateJson(file, receipt)
+  const expired = new Date("2000-01-01T00:00:00Z")
+  await utimes(file, expired, expired)
+  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
+
+  await writePrivateJson(file, receipt)
+  await chmod(file, 0o644)
+  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
+})
 
 async function disconnectBeforeReading(socketPath, request) {
   const closed = Promise.withResolvers()

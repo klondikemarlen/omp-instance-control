@@ -5,7 +5,12 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 
-import { ProtocolError, validateRequest, validateResponse } from "../protocol/index.js"
+import {
+  ProtocolError,
+  PROTOCOL_VERSION,
+  validateRequest,
+  validateResponse,
+} from "../protocol/index.js"
 
 function scopeDirectoryName(scopeId) {
   if (typeof scopeId !== "string" || scopeId.length === 0) {
@@ -17,6 +22,9 @@ function scopeDirectoryName(scopeId) {
 const MAX_FRAME_BYTES = 128 * 1024
 const REQUEST_TIMEOUT_MS = 5_000
 const INSTANCE_ID = /^[a-f0-9]{32}$/
+// Match the private runtime receipt in restart_exit.go.
+const RESTART_EXIT_DIRECTORY = "restart-exits-v1"
+const RESTART_EXIT_TTL_MS = 24 * 60 * 60 * 1000
 const SEND_CONTEXT_STATE_DIRECTORY = [".omp", "agent", "editor-context-bridge.json.d"]
 const SEND_CONTEXT_HEALTH_TIMEOUT_MS = 500
 const MAX_HEALTH_RESPONSE_BYTES = 4096
@@ -475,6 +483,37 @@ export async function createTransport(scope, { env = process.env } = {}) {
   await ensurePrivateDirectory(runtimeRoot)
   const directory = path.join(runtimeRoot, scopeDirectoryName(scope?.id))
   await ensurePrivateDirectory(directory)
+
+  async function restartExited(instanceId, operationId) {
+    if (typeof instanceId !== "string" || !INSTANCE_ID.test(instanceId)) return false
+    if (typeof operationId !== "string" || operationId.length === 0 || operationId.length > 128) {
+      return false
+    }
+
+    const receipts = path.join(directory, RESTART_EXIT_DIRECTORY)
+    const operationDigest = createHash("sha256").update(operationId).digest("hex")
+    const file = path.join(receipts, `${instanceId}-${operationDigest}.json`)
+    try {
+      const info = await assertPrivateFile(file)
+      if (!info || info.size > 1024) return false
+
+      const ageMs = Date.now() - Math.floor(info.mtimeMs)
+      if (ageMs < 0 || ageMs >= RESTART_EXIT_TTL_MS) return false
+
+      await assertExistingPrivateDirectory(receipts)
+      const receipt = await readPrivateJson(file)
+      return (
+        receipt?.version === PROTOCOL_VERSION &&
+        Object.keys(receipt).length === 4 &&
+        receipt.scope === scope.id &&
+        receipt.instanceId === instanceId &&
+        receipt.operationId === operationId
+      )
+    } catch {
+      // Missing or unsafe evidence is not a completed exit.
+      return false
+    }
+  }
 
   async function readRecords() {
     const entries = await readdir(directory, { withFileTypes: true })
@@ -951,6 +990,7 @@ export async function createTransport(scope, { env = process.env } = {}) {
     scope,
     directory,
     readRecords,
+    restartExited,
     writeRecord,
     removeRecord,
     cleanupRecords,

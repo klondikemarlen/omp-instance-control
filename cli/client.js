@@ -237,6 +237,8 @@ function instanceRowParts(row) {
   let state = row.status === "online" ? row.data?.state || row.status : row.status
   if (state === "restart-requested") {
     state = "restart pending"
+  } else if (state === "exited") {
+    state = "Exited"
   }
   return [id, state]
 }

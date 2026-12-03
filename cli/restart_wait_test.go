@@ -25,6 +25,15 @@ func (transport restartWaitTransport) Request(_ context.Context, record protocol
 	return transport.request(record, request)
 }
 
+type restartExitWaitTransport struct {
+	restartWaitTransport
+	exited func(instanceID, operationID string) bool
+}
+
+func (transport restartExitWaitTransport) RestartExited(instanceID, operationID string) bool {
+	return transport.exited(instanceID, operationID)
+}
+
 func acceptedRestartRow(record protocol.Record, operationID string) Row {
 	return Row{
 		Record:     &record,
@@ -82,9 +91,15 @@ func TestWaitForRestartsCompletesOnlyAfterCorrelatedReplacementIsLive(t *testing
 			return statusResponse(request, liveStatus), nil
 		},
 	}
+	withExitEvidence := restartExitWaitTransport{
+		restartWaitTransport: transport,
+		exited: func(string, string) bool {
+			return true
+		},
+	}
 	var progressStatuses []string
 
-	rows, err := WaitForRestarts(context.Background(), transport, []Row{acknowledgement}, func(progress []Row) {
+	rows, err := WaitForRestarts(context.Background(), withExitEvidence, []Row{acknowledgement}, func(progress []Row) {
 		progressStatuses = append(progressStatuses, progress[0].Status)
 	})
 	if err != nil {
@@ -319,6 +334,46 @@ func TestWaitForRestartsKeepsWaitingForADeadReplacement(t *testing.T) {
 	}
 }
 
+func TestWaitForRestartsConfirmsOnlyExactExplicitExit(t *testing.T) {
+	exited := clientRecord("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	pending := clientRecord("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab")
+	const operationID = "accepted-operation"
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	transport := restartExitWaitTransport{
+		restartWaitTransport: restartWaitTransport{
+			readRecords: func() ([]protocol.Record, error) {
+				return []protocol.Record{exited}, nil
+			},
+			request: func(record protocol.Record, request protocol.Request) (protocol.Response, error) {
+				if record.InstanceID != exited.InstanceID || request.Action != "status" {
+					t.Fatalf("unexpected request %q for %q", request.Action, record.InstanceID)
+				}
+				return protocol.Response{}, syscall.ECONNREFUSED
+			},
+		},
+		exited: func(instanceID, requestedOperationID string) bool {
+			return instanceID == exited.InstanceID && requestedOperationID == operationID ||
+				instanceID == pending.InstanceID && requestedOperationID == "previous-operation"
+		},
+	}
+	accepted := []Row{acceptedRestartRow(exited, operationID), acceptedRestartRow(pending, operationID)}
+
+	rows, err := WaitForRestarts(ctx, transport, accepted, func(progress []Row) {
+		if progress[0].Status == "exited" && progress[1].Status == "restarting" {
+			cancel()
+		}
+	})
+
+	if !errors.Is(err, context.Canceled) || rows[0].Status != "exited" || rows[1].Status != "restarting" {
+		t.Fatalf("exact evidence must complete only the exited row: rows=%#v err=%v", rows, err)
+	}
+	if rows[0].InstanceID != exited.InstanceID || rows[0].Error != "" || rows[0].ErrorCode != "" {
+		t.Fatalf("explicit exit did not retain the original as a non-failure: %#v", rows[0])
+	}
+}
+
 func TestWaitForRestartsReportsEndpointGapAndBusyWaiting(t *testing.T) {
 	t.Run("endpoint gap", func(t *testing.T) {
 		original := clientRecord("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -362,7 +417,14 @@ func TestWaitForRestartsReportsEndpointGapAndBusyWaiting(t *testing.T) {
 				return statusResponse(request, &protocol.Data{InstanceID: original.InstanceID, PID: original.PID, State: "running"}), nil
 			},
 		}
-		rows, err := WaitForRestarts(ctx, transport, []Row{acceptedRestartRow(original, operationID)}, nil)
+		withExitEvidence := restartExitWaitTransport{
+			restartWaitTransport: transport,
+			exited: func(string, string) bool {
+				t.Fatal("a live original must not be classified from exit evidence")
+				return false
+			},
+		}
+		rows, err := WaitForRestarts(ctx, withExitEvidence, []Row{acceptedRestartRow(original, operationID)}, nil)
 		if !errors.Is(err, context.Canceled) || rows[0].Status != "waiting" {
 			t.Fatalf("live original did not remain waiting: rows=%#v err=%v", rows, err)
 		}

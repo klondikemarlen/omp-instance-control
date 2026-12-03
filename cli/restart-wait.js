@@ -230,7 +230,7 @@ async function observeRestart(transport, row, snapshot, signal, isEmergency) {
   }
 
   if (!originalRecord) {
-    row.status = "restarting"
+    await observeRestartExit(transport, row, operationId, signal)
     return row
   }
   // The launcher accepted an emergency restart; the original adapter may be stalled.
@@ -242,7 +242,7 @@ async function observeRestart(transport, row, snapshot, signal, isEmergency) {
   } catch (error) {
     throwIfAborted(signal)
     if (isInstanceDisappearing(error)) {
-      row.status = "restarting"
+      await observeRestartExit(transport, row, operationId, signal)
       return row
     }
 
@@ -254,7 +254,7 @@ async function observeRestart(transport, row, snapshot, signal, isEmergency) {
 
   if (!response.ok) {
     if (response.error?.code === "INSTANCE_CLOSING") {
-      row.status = "restarting"
+      await observeRestartExit(transport, row, operationId, signal)
       return row
     }
 
@@ -277,6 +277,19 @@ async function observeRestart(transport, row, snapshot, signal, isEmergency) {
 
   row.status = "waiting"
   return row
+}
+
+async function observeRestartExit(transport, row, operationId, signal) {
+  row.status = "restarting"
+  if (typeof transport.restartExited !== "function") return
+
+  const exited = await transport.restartExited(row.instanceId, operationId)
+  throwIfAborted(signal)
+  if (exited === true) {
+    row.status = "exited"
+    delete row.error
+    delete row.errorCode
+  }
 }
 
 function isRestartCandidate(candidate, originalInstanceId, operationId) {

@@ -57,6 +57,9 @@ test("when the original refuses this restart, waiting ends without treating olde
         },
       }
     },
+    async restartExited() {
+      assert.fail("a live original must not be classified from exit evidence")
+    },
   }
 
   // Act
@@ -89,6 +92,9 @@ test("when a correlated replacement reuses the original PID, observation complet
       }
       return { ok: true, data: liveStatus(replacement) }
     },
+    async restartExited() {
+      return true
+    },
   }
 
   // Act
@@ -106,6 +112,46 @@ test("when a correlated replacement reuses the original PID, observation complet
   assert.deepEqual(progressStatuses, ["waiting", "restarted"])
   assert.equal(rows[0].status, "restarted")
   assert.equal(rows[0].data.instanceId, replacement.instanceId)
+})
+
+test("when only one missing peer has exact explicit exit evidence, the other stays pending", async () => {
+  // Arrange
+  const exited = makeRecord(ORIGINAL_ID, 42)
+  const pending = makeRecord(`${ORIGINAL_ID.slice(0, -1)}b`, 43)
+  const controller = new AbortController()
+  const cancellation = new Error("stop watching the outstanding peer")
+  let latestStatuses
+  const transport = {
+    async readRecords() {
+      return []
+    },
+    async request() {
+      assert.fail("absent instances must not receive requests")
+    },
+    async restartExited(instanceId, operationId) {
+      if (instanceId === exited.instanceId) return operationId === OPERATION_ID
+      return instanceId === pending.instanceId && operationId === "previous-operation"
+    },
+  }
+  const accepted = [acceptedRow(exited), acceptedRow(pending)]
+
+  // Act
+  const waiting = waitForRestarts(transport, accepted, {
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2_000)]),
+    onProgress(progress) {
+      latestStatuses = progress.map((row) => [row.instanceId, row.status])
+      if (progress[0].status === "exited" && progress[1].status === "restarting") {
+        controller.abort(cancellation)
+      }
+    },
+  })
+
+  // Assert
+  await assert.rejects(waiting, (error) => error === cancellation)
+  assert.deepEqual(latestStatuses, [
+    [exited.instanceId, "exited"],
+    [pending.instanceId, "restarting"],
+  ])
 })
 
 test("when a launcher accepts restart now, observation never probes the stalled original", async () => {
