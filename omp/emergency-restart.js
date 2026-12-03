@@ -20,6 +20,8 @@ export function publishEmergencySession(state, ctx) {
     revokeEmergencySession(state)
     return
   }
+
+  const sessionId = ctx.sessionManager.getSessionId()
   // Read by emergencySession in linux/emergency_restart.go.
   const witness = {
     version: 1,
@@ -27,7 +29,7 @@ export function publishEmergencySession(state, ctx) {
     scope: launch.scope.id,
     instanceId: state.instanceId,
     pid: process.pid,
-    sessionId: ctx.sessionManager.getSessionId(),
+    sessionId,
     sessionFile,
     cwd: ctx.cwd,
   }
