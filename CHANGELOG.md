@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.1 - 2026-12-03
+
+- Restart progress counts confirmed explicit exits separately from restarted and pending targets. A missing endpoint alone still leaves the restart pending.
+
 ## 5.0.0 - 2026-12-02
 
 - Use `ompi control restart ID|all now` from another terminal when a plugin stalls. The confirmed replacement continues from the saved conversation; unsaved work and drafts may be lost. `/ompi restart now` selects the invoking terminal.
