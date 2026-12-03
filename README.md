@@ -80,7 +80,7 @@ External restart waits for a verified live replacement or a confirmed explicit e
 
 Long project paths shorten from the left to retain the project-name ending; duplicate working directories show a short session suffix. Failed restart rows retain the original project/session record, including in JSON.
 
-Ordinary restart injects no preparation or continuation messages and needs no model-generated checkpoint. OMP finishes active work and queued typed prompts before shutting down; the replacement reopens the saved conversation and waits for input. Long-running work can delay restart indefinitely. Explicit exit suppresses relaunch. Progress reports completion only after a live replacement confirms the accepted operation and original instance.
+Ordinary restart injects no preparation or continuation messages and needs no model-generated checkpoint. OMP finishes active work and queued typed prompts before shutting down; the replacement reopens the saved conversation and waits for input. Long-running work can delay restart indefinitely. Only a live replacement that confirms the accepted operation and original instance counts as `restarted`. A confirmed explicit exit ends observation as `exited`, without relaunch.
 
 Restart rejects a missing, non-directory, or inaccessible working directory without closing OMP. A restart waiting for transcript persistence checks the directory again before requesting shutdown. These checks do not eliminate filesystem or executable failures after shutdown has begun.
 
