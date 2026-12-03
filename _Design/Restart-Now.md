@@ -1,6 +1,6 @@
 # Emergency Restart: Commands and Completion
 
-Design for [#172](https://github.com/klondikemarlen/omp-instance-control/issues/172), not a shipped command. `now` changes **when the selected session is interrupted**, not how long the caller watches. No timeout, flag, or automatic update selects it implicitly.
+Design for [#172](https://github.com/klondikemarlen/omp-instance-control/issues/172). `now` changes **when the selected session is interrupted**, not how long the caller watches. No timeout, flag, or automatic update selects it implicitly.
 
 ```text
 ompi control restart

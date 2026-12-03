@@ -1,3 +1,10 @@
+omp-instance-control (5.0.0) resolute; urgency=medium
+
+  * Restart stalled managed sessions with an explicit trailing now.
+  * Retire --no-wait; never wait on a caller’s own selected terminal.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Wed, 02 Dec 2026 17:21:24 -0700
+
 omp-instance-control (4.2.3) resolute; urgency=medium
 
   * Recognize fresh shell PR resume sessions on OMP 19.4.1.
