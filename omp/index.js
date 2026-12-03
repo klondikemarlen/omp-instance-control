@@ -292,7 +292,11 @@ export default async function instanceControl(pi) {
   }
 
   function record(ctx) {
-    const restart = runtime.launch.lastRestart
+    let lastRestart = runtime.launch.lastRestart ?? null
+    if (lastRestart?.emergencySessionId && !matchesEmergencyConversation(lastRestart, ctx)) {
+      lastRestart = null
+    }
+
     return {
       version: PROTOCOL_VERSION,
       instanceId: runtime.instanceId,
@@ -304,10 +308,7 @@ export default async function instanceControl(pi) {
       launcherManaged: true,
       state: runtime.pending ? "restart-requested" : "running",
       operationId: runtime.pending ?? null,
-      lastRestart:
-        restart?.emergencySessionId && !matchesEmergencyConversation(restart, ctx)
-          ? null
-          : (restart ?? null),
+      lastRestart,
       ...(runtime.launch.restoreId ? { restoreId: runtime.launch.restoreId } : {}),
       ...(runtime.launch.emergencyInstanceId
         ? { emergencyEndpointId: runtime.launch.emergencyInstanceId }
