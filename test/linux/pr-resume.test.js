@@ -359,14 +359,12 @@ test("when sibling worktrees contain PR work, shell lookup returns session ident
   assert.deepEqual(JSON.parse(result.stdout), [
     {
       sessionId: relatedID,
-      sessionFile: relatedJournal,
       cwd: worktreeCwd,
       evidence: "Session reported pushing changes to this pull request",
       updatedAt: relatedActivity.toISOString(),
     },
     {
       sessionId: "creator",
-      sessionFile: createdJournal,
       cwd,
       evidence: "Created this pull request",
       updatedAt: createdActivity.toISOString(),
