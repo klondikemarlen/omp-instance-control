@@ -211,10 +211,10 @@ export default async function instanceControl(pi) {
   const freshLaunch =
     launch?.canFreshLaunch === true ? registerFreshLaunch(pi, launch, getRuntime) : undefined
 
-  const prResume = registerPRResumeControl(pi, getRuntime)
+  const runPRResume = registerPRResumeControl(pi, getRuntime)
   const refreshCompletions = registerOmpiCommand(pi, {
     getRuntime,
-    runPRResume: prResume.run,
+    runPRResume,
   })
   const releaseExitRequestListener = pi.events.on(EXIT_REQUESTED_EVENT, (request) => {
     if (!runtime || !isMainTerminal(runtime.ctx) || typeof request?.sessionId !== "string") return
@@ -735,7 +735,7 @@ export default async function instanceControl(pi) {
       }
 
       const scope = getScope({ cwd: ctx.cwd })
-      const launchOrigin = {
+      const restartOrigin = {
         sessionId: ctx.sessionManager.getSessionId(),
         sessionFile: ctx.sessionManager.getSessionFile(),
         cwd: ctx.cwd,
@@ -758,8 +758,7 @@ export default async function instanceControl(pi) {
         instanceId: randomBytes(16).toString("hex"),
         pending: null,
         pendingAction: null,
-        launchOrigin,
-        restartOrigin: launchOrigin,
+        restartOrigin,
       }
 
       const state = runtime
@@ -785,8 +784,6 @@ export default async function instanceControl(pi) {
           )
         })
       }
-
-      await prResume.prepareLaunch(state, ctx, launch.scope)
     } catch (error) {
       if (runtime) {
         runtime.nativeUpdates?.close()

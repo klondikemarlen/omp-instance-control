@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.1.0 - 2026-12-03
+
+- `ompi control resume` accepts a session ID or GitHub PR URL. A PR lookup searches across worktrees and asks for a choice only when several sessions match. Both inputs use ordinary OMP resume by ID.
+
 ## 5.0.1 - 2026-12-03
 
 - Restart progress counts confirmed explicit exits separately from restarted and pending targets. A missing endpoint alone still leaves the restart pending.

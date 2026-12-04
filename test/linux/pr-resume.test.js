@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import {
   appendFile,
   chmod,
@@ -13,8 +14,10 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 
 import {
+  findPRSessions,
   findResumeCandidates,
   normalizePRResumeURL,
   revalidateResumeCandidate,
@@ -24,6 +27,7 @@ import { getScope } from "../../protocol/index.js"
 const prURL = "https://github.com/example/project/pull/42"
 const timestamp = "2026-11-25T00:00:00.000Z"
 const filename = (id) => `2026-11-25T00-00-00-000Z_${id}.jsonl`
+const finder = fileURLToPath(new URL("../../linux/find-pr-sessions.js", import.meta.url))
 
 function writeFile(file, content) {
   return writeJournalFile(file, content, {
@@ -75,6 +79,14 @@ function messageEntry(id, parentId, message) {
     timestamp,
     message,
   }
+}
+
+function assistantStatus(text) {
+  return messageEntry("status", null, {
+    role: "assistant",
+    stopReason: "stop",
+    content: [{ type: "text", text }],
+  })
 }
 
 function creationCall(
@@ -306,6 +318,168 @@ test("when creation evidence belongs to another directory, lookup and revalidati
   assert.equal(revalidated, null)
 })
 
+test("when sibling worktrees contain PR work, shell lookup returns session identities without journal content", async (t) => {
+  // Arrange
+  const { bucket, cwd, root, scope } = await createFixture(t)
+  const worktreeBucket = path.join(path.dirname(bucket), "-project-worktrees-fix")
+  const worktreeCwd = path.join(root, "project-worktrees", "fix")
+  await mkdir(worktreeBucket, { mode: 0o700 })
+  await mkdir(worktreeCwd, { recursive: true })
+
+  const relatedID = "0197f412-3c4d-7123-8f90-1234567890ab"
+  const relatedJournal = path.join(worktreeBucket, filename(relatedID))
+  const createdJournal = path.join(bucket, filename("creator"))
+  const push = assistantStatus(
+    `Pushed \`abc1234567\` to [PR #42](${prURL}/files). Private status detail.`
+  )
+  await writeFile(relatedJournal, jsonl(sessionHeader(relatedID, worktreeCwd), push))
+  await writeFile(
+    createdJournal,
+    jsonl(sessionHeader("creator", cwd), push, creationCall(), creationResult())
+  )
+  await chmod(path.dirname(bucket), 0o775)
+  await chmod(bucket, 0o775)
+  await chmod(worktreeBucket, 0o775)
+  await chmod(relatedJournal, 0o664)
+  await chmod(createdJournal, 0o664)
+  const relatedActivity = new Date("2026-11-25T01:00:00.000Z")
+  const createdActivity = new Date(timestamp)
+  await utimes(relatedJournal, relatedActivity, relatedActivity)
+  await utimes(createdJournal, createdActivity, createdActivity)
+
+  // Act
+  const result = spawnSync(process.execPath, [finder, scope.agentDir, scope.id, prURL], {
+    cwd: root,
+    encoding: "utf8",
+  })
+  const interactiveMatches = await findResumeCandidates(scope, prURL, cwd)
+
+  // Assert
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout), [
+    {
+      sessionId: relatedID,
+      sessionFile: relatedJournal,
+      cwd: worktreeCwd,
+      evidence: "Session reported pushing changes to this pull request",
+      updatedAt: relatedActivity.toISOString(),
+    },
+    {
+      sessionId: "creator",
+      sessionFile: createdJournal,
+      cwd,
+      evidence: "Created this pull request",
+      updatedAt: createdActivity.toISOString(),
+    },
+  ])
+  assert.deepEqual(interactiveMatches, [])
+})
+
+test("when the agent directory is shared, shell lookup rejects group-writable journals", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  const sessionFile = path.join(bucket, filename("group-writable"))
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader("group-writable", cwd), creationCall(), creationResult())
+  )
+  await chmod(scope.agentDir, 0o750)
+  await chmod(sessionFile, 0o664)
+
+  // Act
+  const candidates = await findPRSessions(scope, prURL)
+
+  // Assert
+  assert.deepEqual(candidates, [])
+})
+
+test("when the session archive is unsafe, shell lookup reports that it could not search", async (t) => {
+  // Arrange
+  const { bucket, scope } = await createFixture(t)
+  await chmod(path.dirname(bucket), 0o777)
+
+  // Act / Assert
+  await assert.rejects(findPRSessions(scope, prURL), /Cannot access a safe session archive/)
+})
+
+test("when a private agent directory contains world-writable entries, shell lookup excludes them", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  const sessionFile = path.join(bucket, filename("world-writable"))
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader("world-writable", cwd), creationCall(), creationResult())
+  )
+  const modeCases = [
+    ["worktree bucket", bucket, 0o775, 0o777],
+    ["journal", sessionFile, 0o664, 0o666],
+  ]
+
+  for (const [label, target, acceptedMode, rejectedMode] of modeCases) {
+    await t.test(label, async () => {
+      // Act
+      await chmod(target, rejectedMode)
+      const candidates = await findPRSessions(scope, prURL)
+
+      // Assert
+      assert.deepEqual(candidates, [])
+      await chmod(target, acceptedMode)
+    })
+  }
+})
+
+test("when a PR is only mentioned or the push went elsewhere, shell lookup finds no match", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  const push = `Pushed a commit to [PR #42](${prURL}).`
+  const userClaim = assistantStatus(push)
+  userClaim.message.role = "user"
+  const lookupOnly = [
+    [
+      "lookup",
+      creationCall("gh pr view --json url"),
+      creationResult(),
+      assistantStatus(`Found the session that pushed to [PR #42](${prURL}).`),
+    ],
+    ["nonmatching-id", assistantStatus(`Pushed the fix to ${prURL}0.`)],
+    [
+      "nonmatching-repository",
+      assistantStatus(
+        "Pushed a commit to [PR #42](https://github.com/example/project-copy/pull/42)."
+      ),
+    ],
+    ["other-destination", assistantStatus(`Pushed the fix to main. See [PR #42](${prURL}).`)],
+    ["planned-push", assistantStatus(`I will push the fix to [PR #42](${prURL}).`)],
+    ["push-question", assistantStatus(`Pushed a commit to [PR #42](${prURL})?`)],
+    ["quoted-push", assistantStatus(`> ${push}`)],
+    ["fenced-push", assistantStatus(`Example:\n\`\`\`text\n${push}\n\`\`\``)],
+    ["user-claim", userClaim],
+  ]
+  for (const [id, ...records] of lookupOnly) {
+    await writeFile(path.join(bucket, filename(id)), jsonl(sessionHeader(id, cwd), ...records))
+  }
+
+  // Act
+  const candidates = await findPRSessions(scope, prURL)
+
+  // Assert
+  assert.deepEqual(candidates, [])
+})
+
+test("when the scope ID is invalid, shell lookup fails without returning candidates", async (t) => {
+  // Arrange
+  const { agentDir, id } = (await createFixture(t)).scope
+
+  // Act
+  const result = spawnSync(process.execPath, [finder, agentDir, `${id}\n`, prURL], {
+    encoding: "utf8",
+  })
+
+  // Assert
+  assert.equal(result.status, 1)
+  assert.equal(result.stdout, "")
+})
+
 test("when journals cross a storage boundary, lookup excludes them from the current profile", async (t) => {
   // Arrange
   const { bucket, cwd, env, scope } = await createFixture(t)
@@ -355,9 +529,11 @@ test("when journals cross a storage boundary, lookup excludes them from the curr
   // Act
   const matches = await findResumeCandidates(scope, prURL, cwd)
   const otherMatches = await findResumeCandidates(other, prURL, cwd)
+  const headlessMatches = await findPRSessions(scope, prURL)
 
   // Assert
   assert.deepEqual(matches, [])
+  assert.deepEqual(headlessMatches, [])
   assert.deepEqual(
     otherMatches.map(({ sessionId }) => sessionId),
     ["foreign"]
@@ -422,6 +598,7 @@ test("when a selected transcript moves or disappears, revalidation rejects its s
   await appendFile(sessionFile, jsonl(departed))
   assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
   assert.deepEqual(await findResumeCandidates(scope, prURL, cwd), [])
+  assert.deepEqual(await findPRSessions(scope, prURL), [])
 
   const arrived = transferNotice({
     kind: "arrived",

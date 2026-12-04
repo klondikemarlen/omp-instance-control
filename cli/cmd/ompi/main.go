@@ -22,7 +22,7 @@ const controlHelp = `Usage:
   ompi control [help [COMMAND] | version]
   ` + listUsage + `
   ` + restartUsage + `
-  ompi control resume PR_URL [--profile NAME]
+  ` + resumeUsage + `
   ompi control send [--profile NAME] [--json] ID MESSAGE
   ompi control steer [--profile NAME] [--json] ID MESSAGE
   ompi control cleanup [--profile NAME] [--json]
@@ -76,7 +76,7 @@ func run(args []string) (int, error) {
 		return 1, err
 	}
 	if code == 0 && len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(os.Stdout, "\nInstance control: ompi control list|restart ID|all|cleanup\nMessages: ompi control send|steer ID MESSAGE\nPR conversations: ompi control resume PR_URL\nSaved sessions: ompi control restore")
+		fmt.Fprintln(os.Stdout, "\nInstance control: ompi control list|restart ID|all|cleanup\nMessages: ompi control send|steer ID MESSAGE\nResume: "+resumeUsage+"\nSaved sessions: ompi control restore")
 	}
 	return code, nil
 }

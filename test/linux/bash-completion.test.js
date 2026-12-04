@@ -82,6 +82,11 @@ for (const { condition, words, expected } of [
     expected: ["--profile"],
   },
   {
+    condition: "a native session ID prefix is supplied",
+    words: ["ompi", "control", "resume", "019abcde", "--"],
+    expected: ["--profile"],
+  },
+  {
     condition: "restart needs a target",
     words: ["ompi", "control", "restart", ""],
     expected: ["all", defaultRestartId],

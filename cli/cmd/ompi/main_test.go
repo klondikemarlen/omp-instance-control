@@ -89,13 +89,13 @@ func testParseMessageArguments(t *testing.T, action string) {
 	}
 }
 
-func TestResumeRequiresOneCanonicalGitHubPullRequestURL(t *testing.T) {
+func TestControlResumeRejectsMissingOrInvalidTargets(t *testing.T) {
 	for _, testCase := range []struct {
 		name string
 		args []string
 	}{
 		{
-			name: "no URL",
+			name: "no target",
 		},
 		{
 			name: "GitHub issue where the owner is named pull",
@@ -106,8 +106,24 @@ func TestResumeRequiresOneCanonicalGitHubPullRequestURL(t *testing.T) {
 			args: []string{"https://github.com/example/project/pull/116#issuecomment-1"},
 		},
 		{
+			name: "non-GitHub URL",
+			args: []string{"https://example.com/example/project/pull/116"},
+		},
+		{
+			name: "transcript path",
+			args: []string{"./session.jsonl"},
+		},
+		{
+			name: "option-like ID",
+			args: []string{"--", "--help"},
+		},
+		{
 			name: "multiple PR URLs",
 			args: []string{"https://github.com/example/project/pull/116", "https://github.com/example/project/pull/117"},
+		},
+		{
+			name: "ID and PR URL",
+			args: []string{"019abcde", "https://github.com/example/project/pull/116"},
 		},
 		{
 			name: "consent bypass flag",
@@ -119,6 +135,80 @@ func TestResumeRequiresOneCanonicalGitHubPullRequestURL(t *testing.T) {
 
 			if !errors.Is(err, errUsage) {
 				t.Fatalf("control resume returned %v; want a usage error", err)
+			}
+		})
+	}
+}
+
+func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *testing.T) {
+	const id = "019abcde-0192-7410-af2d-44ea96a1ba04"
+	const url = "https://github.com/Example/Project/pull/116"
+	for _, testCase := range []struct {
+		name       string
+		args       []string
+		nativeArgs []string
+		lookup     bool
+	}{
+		{name: "full ID", args: []string{id}, nativeArgs: []string{"-r", id}},
+		{name: "one-character ID prefix", args: []string{"0"}, nativeArgs: []string{"-r", "0"}},
+		{name: "ID with profile", args: []string{id, "--profile", "work"}, nativeArgs: []string{"--profile", "work", "-r", id}},
+		{name: "PR URL", args: []string{url}, nativeArgs: []string{"-r", id}, lookup: true},
+		{name: "PR URL with profile", args: []string{"--profile=work", url}, nativeArgs: []string{"--profile", "work", "-r", id}, lookup: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := t.TempDir()
+			t.Chdir(directory)
+			t.Setenv("OMPI_USAGE", "0")
+			t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("OMP_PROFILE", "inherited")
+			t.Setenv("OMP_INSTANCE_CONTROL_OMP", filepath.Join(directory, "omp"))
+
+			stdin, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			originalStdin := os.Stdin
+			os.Stdin = stdin
+			t.Cleanup(func() {
+				os.Stdin = originalStdin
+				_ = stdin.Close()
+			})
+
+			native := "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > launch\n"
+			if err := os.WriteFile("omp", []byte(native), 0700); err != nil {
+				t.Fatal(err)
+			}
+			// The finder returns a transcript path and directory that don't
+			// exist. Native OMP, not the shell helper, resolves the ID.
+			finder := `#!/bin/sh
+printf '%s\n' "$4" > looked-up
+printf '%s\n' '[{"sessionId":"` + id + `","sessionFile":"/missing/archive/session.jsonl","cwd":"/missing/worktree","evidence":"Created this pull request","updatedAt":"2026-12-03T23:42:01.123Z"}]'
+`
+			if err := os.WriteFile("node", []byte(finder), 0700); err != nil {
+				t.Fatal(err)
+			}
+
+			code, err := runControl(append([]string{"resume"}, testCase.args...))
+
+			if code != 0 || err != nil {
+				t.Fatalf("control resume returned code=%d err=%v", code, err)
+			}
+			launch, err := os.ReadFile("launch")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := directory + "\n" + strings.Join(testCase.nativeArgs, "\n") + "\n"
+			if string(launch) != want {
+				t.Fatalf("native OMP working directory and argv = %q; want %q", launch, want)
+			}
+			lookedUp, err := os.ReadFile("looked-up")
+			if testCase.lookup {
+				const canonicalURL = "https://github.com/example/project/pull/116\n"
+				if err != nil || string(lookedUp) != canonicalURL {
+					t.Fatalf("finder called with %q; want %q (error: %v)", lookedUp, canonicalURL, err)
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("direct resume invoked the PR finder: %q (error: %v)", lookedUp, err)
 			}
 		})
 	}

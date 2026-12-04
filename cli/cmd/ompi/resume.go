@@ -5,18 +5,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/klondikemarlen/omp-instance-control/linux"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
-const resumeHelp = `Usage: ompi control resume PR_URL [--profile NAME]
+const resumeUsage = "ompi control resume SESSION_ID|PR_URL [--profile NAME]"
 
-Open the original GitHub pull request conversation in this terminal and directory.
-In OMP, submit the prepared slash command, then review and confirm the resume.
-An interactive terminal is required.
-Live or uncertain targets are refused; no conversation is forked.
+const resumeHelp = `Usage: ` + resumeUsage + `
+
+Pass a session ID or ID prefix directly to native OMP resume.
+A GitHub pull request URL must be https://github.com/OWNER/REPO/pull/N.
+Look up PR conversations across directories in the selected profile. If
+several match, choose one in an interactive terminal or cancel.
+Both inputs launch OMP in the current directory. OMP handles ownership,
+continuations, and forks as usual.
 `
+
+var resumeSessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$`)
 
 func runResume(args []string) (int, error) {
 	optionArgs, positionals := splitControlArguments(args)
@@ -32,11 +39,12 @@ func runResume(args []string) (int, error) {
 		return 0, nil
 	}
 	if len(positionals) != 1 {
-		return 0, usageError("use 'ompi control resume PR_URL'; exactly one GitHub pull request URL is required")
+		return 0, usageError("use '" + resumeUsage + "'; exactly one session ID or GitHub pull request URL is required")
 	}
-	url, err := protocol.NormalizePullRequestURL(positionals[0])
-	if err != nil {
-		return 0, usageError("PR_URL must be https://github.com/OWNER/REPO/pull/N")
+	target := positionals[0]
+	url, urlError := protocol.NormalizePullRequestURL(target)
+	if urlError != nil && !resumeSessionIDPattern.MatchString(target) {
+		return 0, usageError("expected a session ID or a GitHub pull request URL (https://github.com/OWNER/REPO/pull/N)")
 	}
 
 	recordCLIUsage("work.resume", protocol.Scope{}, *profile)
@@ -48,5 +56,20 @@ func runResume(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	return linux.LaunchPullRequest(url, *profile, resolveExtension(executable), version)
+	extensionPath := resolveExtension(executable)
+	sessionID := target
+	if urlError == nil {
+		sessionID, err = linux.FindPullRequestSession(url, *profile, extensionPath)
+		if err != nil {
+			return 1, err
+		}
+	}
+
+	var nativeArgs []string
+	if *profile != "" {
+		nativeArgs = []string{"--profile", *profile, "-r", sessionID}
+	} else {
+		nativeArgs = []string{"-r", sessionID}
+	}
+	return linux.Launch(nativeArgs, extensionPath, version)
 }

@@ -1,88 +1,123 @@
 package linux
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
-const (
-	ompConfigFilesEnv      = "PI_CONFIG_FILES"
-	prResumeResultFilename = "pr-resume-result.json"
-)
-
-type prResumeRequest struct {
-	URL string `json:"url"`
-	CWD string `json:"cwd"`
+type prSessionCandidate struct {
+	SessionID string `json:"sessionId"`
+	CWD       string `json:"cwd"`
+	Evidence  string `json:"evidence"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
-type prResumeResult struct {
-	Version int    `json:"version"`
-	Token   string `json:"token"`
-	Status  string `json:"status"`
-}
+var prSessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$`)
 
-// LaunchPullRequest lets the foreground OMP adapter request consent and acquire
-// the exact conversation lease. It never passes a transcript or a model prompt.
-func LaunchPullRequest(url, profile, extensionPath, nativeVersion string) (int, error) {
-	var args []string
-	if profile != "" {
-		args = []string{"--profile=" + profile}
-	}
-	return launchManaged(args, extensionPath, nativeVersion, "", nil, nil, &prResumeRequest{
-		URL: url,
-	}, false)
-}
-
-func writeNoAutoResumeOverlay(launchDir, filename string) (string, error) {
-	file := filepath.Join(launchDir, filename)
-	if strings.ContainsRune(file, os.PathListSeparator) {
-		return "", errors.New("cannot disable automatic session resume with this runtime directory; its path contains the config file list separator")
-	}
-	if err := os.WriteFile(file, []byte("autoResume: false\n"), 0600); err != nil {
-		return "", fmt.Errorf("disable automatic session resume for this launch: %w", err)
-	}
-	overlays := os.Getenv(ompConfigFilesEnv)
-	if overlays != "" {
-		return overlays + string(os.PathListSeparator) + file, nil
-	}
-	return file, nil
-}
-
-func readPRResumeResult(launchDir, token string) error {
-	file := filepath.Join(launchDir, prResumeResultFilename)
-	info, err := os.Lstat(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("OMP exited without reporting a PR resume result")
-	}
+// FindPullRequestSession looks up a PR conversation in the selected profile.
+// It returns the session ID for ordinary native OMP resume.
+func FindPullRequestSession(url, profile, extensionPath string) (string, error) {
+	scope, err := protocol.GetScope(profile, "")
 	if err != nil {
-		return fmt.Errorf("read OMP PR resume result: %w", err)
+		return "", err
 	}
-	if info.Size() > 16*1024 {
-		return errors.New("OMP PR resume result exceeds the size limit")
+	if stdoutIsTerminal() {
+		fmt.Fprintf(os.Stderr, "Looking for PR conversations in profile %s…\n", scope.Profile)
 	}
-	var result prResumeResult
-	if err := ReadPrivateJSON(file, &result); err != nil {
-		return fmt.Errorf("read OMP PR resume result: %w", err)
+	candidates, err := findPRSessions(scope, url, extensionPath)
+	if err != nil {
+		return "", err
 	}
-	if result.Version != protocol.Version || result.Token != token {
-		return errors.New("OMP PR resume result does not match this launch")
-	}
-	switch result.Status {
-	case "resumed", "already-active":
-		return nil
-	case "cancelled":
-		return errors.New("PR resume was cancelled")
-	case "not-found":
-		return errors.New("no saved PR conversation matched in this directory and scope")
-	case "refused":
-		return errors.New("OMP refused to resume the PR conversation")
+	switch len(candidates) {
+	case 0:
+		return "", errors.New("no saved conversation matched this pull request in the selected profile")
+	case 1:
+		return candidates[0].SessionID, nil
 	default:
-		return errors.New("OMP returned an unknown PR resume result")
+		if !stdinIsTerminal() || !stdoutIsTerminal() {
+			return "", errors.New("multiple saved conversations matched this pull request; use an interactive terminal to choose one")
+		}
+		return choosePRSession(candidates, os.Stdin, os.Stdout)
 	}
+}
+
+func findPRSessions(scope protocol.Scope, url, extensionPath string) ([]prSessionCandidate, error) {
+	script := filepath.Join(filepath.Dir(extensionPath), "..", "linux", "find-pr-sessions.js")
+	output, err := exec.Command("node", script, scope.AgentDir, scope.ID, url).Output()
+	if err != nil {
+		return nil, prResumeCommandError("PR conversation lookup failed", err)
+	}
+	var candidates []prSessionCandidate
+	if err := json.Unmarshal(output, &candidates); err != nil || candidates == nil {
+		return nil, errors.New("PR conversation lookup did not return a candidate list")
+	}
+
+	seen := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		if !prSessionIDPattern.MatchString(candidate.SessionID) {
+			return nil, errors.New("PR conversation lookup returned an invalid session identity")
+		}
+		switch candidate.Evidence {
+		case "Created this pull request", "Session reported pushing changes to this pull request":
+		default:
+			return nil, errors.New("PR conversation lookup returned unknown evidence")
+		}
+		if _, err := time.Parse(time.RFC3339Nano, candidate.UpdatedAt); err != nil {
+			return nil, errors.New("PR conversation lookup returned an invalid timestamp")
+		}
+		if seen[candidate.SessionID] {
+			return nil, errors.New("PR conversation lookup returned an ambiguous session identity")
+		}
+		seen[candidate.SessionID] = true
+	}
+	return candidates, nil
+}
+
+func prResumeCommandError(operation string, err error) error {
+	var exitError *exec.ExitError
+	if errors.As(err, &exitError) {
+		diagnostic := strings.TrimSpace(string(exitError.Stderr))
+		if diagnostic != "" {
+			const maxDiagnostic = 512
+			if len(diagnostic) > maxDiagnostic {
+				diagnostic = diagnostic[:maxDiagnostic] + "…"
+			}
+			return fmt.Errorf("%s: %w: %q", operation, err, diagnostic)
+		}
+	}
+	return fmt.Errorf("%s: %w", operation, err)
+}
+
+func choosePRSession(candidates []prSessionCandidate, input io.Reader, output io.Writer) (string, error) {
+	for index, candidate := range candidates {
+		if _, err := fmt.Fprintf(output, "  %d. %s — %s\n     %s in %q\n", index+1, candidate.Evidence, candidate.UpdatedAt, candidate.SessionID, candidate.CWD); err != nil {
+			return "", err
+		}
+	}
+	if _, err := fmt.Fprint(output, "Resume which conversation? Enter its number, or press Enter to cancel: "); err != nil {
+		return "", err
+	}
+	line, err := bufio.NewReaderSize(input, 128).ReadSlice('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read PR resume choice: %w", err)
+	}
+	if err == nil {
+		number, err := strconv.Atoi(strings.TrimSpace(string(line)))
+		if err == nil && number >= 1 && number <= len(candidates) {
+			return candidates[number-1].SessionID, nil
+		}
+	}
+	return "", errors.New("PR resume cancelled; no conversation was opened")
 }

@@ -1,126 +1,188 @@
 package linux
 
 import (
-	"errors"
-	"io/fs"
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
 const testPRResumeURL = "https://github.com/example/project/pull/116"
+const testPRSessionID = "019abcde-0192-7410-af2d-44ea96a1ba04"
 
-func TestLaunchPullRequestSendsOneShotRequestToManagedChild(t *testing.T) {
+func TestFindPullRequestSessionReturnsSingleMatchWithoutTerminal(t *testing.T) {
+	setPRResumeTerminal(t, false)
+	target := testPRCandidate()
+	adapter := prepareFakePRLookup(t, t.TempDir(), "work", []prSessionCandidate{target})
+
+	id, err := FindPullRequestSession(testPRResumeURL, "work", adapter)
+
+	if err != nil || id != target.SessionID {
+		t.Fatalf("lookup returned %q, err=%v; want %q", id, err, target.SessionID)
+	}
+}
+
+func TestFindPullRequestSessionDoesNotGuessWhenNoChoiceCanBeMade(t *testing.T) {
+	target := testPRCandidate()
+	other := target
+	other.SessionID = "another-session"
+	for _, scenario := range []struct {
+		name       string
+		candidates []prSessionCandidate
+		wantError  string
+	}{
+		{name: "no match", candidates: []prSessionCandidate{}, wantError: "no saved conversation"},
+		{name: "invalid lookup result", wantError: "lookup did not return a candidate list"},
+		{name: "multiple matches without a terminal", candidates: []prSessionCandidate{target, other}, wantError: "use an interactive terminal"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			setPRResumeTerminal(t, false)
+			adapter := prepareFakePRLookup(t, t.TempDir(), "", scenario.candidates)
+
+			id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+
+			if id != "" || err == nil || !strings.Contains(err.Error(), scenario.wantError) {
+				t.Fatalf("lookup returned %q, err=%v; want no ID and error %q", id, err, scenario.wantError)
+			}
+		})
+	}
+}
+
+func TestFindPullRequestSessionChoosesAmongMultipleMatches(t *testing.T) {
+	setPRResumeTerminal(t, true)
+	setPRResumeInput(t, "2\n")
+	target := testPRCandidate()
+	other := target
+	other.SessionID = "another-session"
+	adapter := prepareFakePRLookup(t, t.TempDir(), "", []prSessionCandidate{other, target})
+
+	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+
+	if err != nil || id != target.SessionID {
+		t.Fatalf("lookup returned %q, err=%v; want chosen ID %q", id, err, target.SessionID)
+	}
+}
+
+func TestFindPullRequestSessionCanCancelWhenMultipleCandidatesMatch(t *testing.T) {
+	setPRResumeTerminal(t, true)
+	setPRResumeInput(t, "\n")
+	target := testPRCandidate()
+	other := target
+	other.SessionID = "another-session"
+	adapter := prepareFakePRLookup(t, t.TempDir(), "", []prSessionCandidate{other, target})
+
+	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+
+	if id != "" || err == nil || !strings.Contains(err.Error(), "PR resume cancelled") {
+		t.Fatalf("lookup returned %q, err=%v; want cancellation without an ID", id, err)
+	}
+}
+
+func TestPRLookupReportsEscapedHelperError(t *testing.T) {
 	root := t.TempDir()
-	logPath := filepath.Join(root, "invocations.jsonl")
-	session := filepath.Join(root, "conversation.jsonl")
-	if err := os.WriteFile(session, nil, 0600); err != nil {
+	adapter := prepareFakePRLookup(t, root, "", nil)
+	node := "#!/bin/sh\nprintf 'Cannot read saved sessions\\033[31m\\n' >&2\nexit 9\n"
+	if err := os.WriteFile(filepath.Join(root, "node"), []byte(node), 0700); err != nil {
 		t.Fatal(err)
 	}
-	prepareFakeOMP(t, root, logPath, session, root, "valid")
-	changeDirectory(t, root)
-	initialOverlay := filepath.Join(root, "operator.yml")
-	t.Setenv("PI_CONFIG_FILES", initialOverlay)
-	t.Setenv("OMPI_TEST_PR_RESUME_INITIAL_CONFIG", initialOverlay)
-	t.Setenv("OMPI_TEST_PR_RESUME_STATUS", "resumed")
 
-	adapter := filepath.Join(root, "adapter.js")
-	code, err := LaunchPullRequest(testPRResumeURL, "work", adapter, "test")
+	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
 
-	if err != nil || code != 0 {
-		t.Fatalf("LaunchPullRequest returned code=%d err=%v", code, err)
-	}
-	calls := readInvocations(t, logPath)
-	if len(calls) != 2 {
-		t.Fatalf("expected initial child and subsequent restart, got %d launches", len(calls))
-	}
-	if want := []string{"-e", adapter, "--profile=work"}; !reflect.DeepEqual(calls[0].Args, want) {
-		t.Fatalf("initial argv = %q; want %q", calls[0].Args, want)
-	}
-	wantRequest := map[string]any{
-		"url": testPRResumeURL,
-		"cwd": root,
-	}
-	if got := calls[0].Launch["prResume"]; !reflect.DeepEqual(got, wantRequest) {
-		t.Fatalf("initial PR resume request = %#v; want %#v", got, wantRequest)
-	}
-	if _, exists := calls[1].Launch["prResume"]; exists {
-		t.Fatal("replacement replayed the PR resume request")
+	if id != "" || err == nil || !strings.Contains(err.Error(), `Cannot read saved sessions\x1b[31m`) || strings.Contains(err.Error(), "\x1b") {
+		t.Fatalf("expected safe lookup diagnostic and no ID, got id=%q err=%v", id, err)
 	}
 }
 
-func TestLaunchPullRequestRefusesRedirectedOutputWithoutStartingOMP(t *testing.T) {
-	root := t.TempDir()
-	logPath := filepath.Join(root, "invocations.jsonl")
-	prepareFakeOMP(t, root, logPath, "", "", "")
-	stdoutIsTerminal = func() bool { return false }
-
-	code, err := LaunchPullRequest(testPRResumeURL, "", filepath.Join(root, "adapter.js"), "test")
-
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "requires an interactive terminal") {
-		t.Fatalf("expected a terminal refusal, got code=%d err=%v", code, err)
+func TestPRResumeChoiceShowsExactIDAndWorkEvidence(t *testing.T) {
+	creator := testPRCandidate()
+	related := prSessionCandidate{
+		SessionID: "different-019abcde-0192-7410-af2d-44ea96a1ba04",
+		CWD:       "/tmp/second-worktree",
+		Evidence:  "Session reported pushing changes to this pull request",
+		UpdatedAt: "2026-12-02T08:42:01.123Z",
 	}
-	if _, err := os.Stat(logPath); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("refusal unexpectedly invoked OMP: %v", err)
-	}
-}
+	var output bytes.Buffer
 
-func TestLaunchPullRequestDoesNotTreatCleanChildExitAsResume(t *testing.T) {
-	root := t.TempDir()
-	prepareFakeOMP(t, root, filepath.Join(root, "invocations.jsonl"), "", "", "")
+	_, err := choosePRSession([]prSessionCandidate{creator, related}, strings.NewReader("2\n"), &output)
 
-	code, err := LaunchPullRequest(testPRResumeURL, "", filepath.Join(root, "adapter.js"), "test")
-
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "without reporting a PR resume result") {
-		t.Fatalf("expected missing-result refusal, got code=%d err=%v", code, err)
-	}
-}
-
-func privatePRLaunchDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "ompi-pr-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
-func TestReadPRResumeResultRejectsAnotherLaunchToken(t *testing.T) {
-	launchDir := privatePRLaunchDir(t)
-	result := map[string]any{
-		"version": 1,
-		"token":   strings.Repeat("b", 32),
-		"status":  "resumed",
-	}
-	if err := WritePrivateJSON(filepath.Join(launchDir, "pr-resume-result.json"), result); err != nil {
-		t.Fatal(err)
-	}
-
-	err := readPRResumeResult(launchDir, strings.Repeat("a", 32))
-
-	if err == nil || !strings.Contains(err.Error(), "does not match this launch") {
-		t.Fatalf("expected a token mismatch, got %v", err)
+	for _, detail := range []string{creator.SessionID, related.SessionID, creator.Evidence, related.Evidence, related.CWD, related.UpdatedAt} {
+		if !strings.Contains(output.String(), detail) {
+			t.Fatalf("choice did not show %q: %s", detail, &output)
+		}
 	}
 }
 
-func TestReadPRResumeResultDoesNotTreatRefusalAsSuccess(t *testing.T) {
-	launchDir := privatePRLaunchDir(t)
-	token := strings.Repeat("a", 32)
-	result := map[string]any{
-		"version": 1,
-		"token":   token,
-		"status":  "refused",
+func testPRCandidate() prSessionCandidate {
+	return prSessionCandidate{
+		SessionID: testPRSessionID,
+		CWD:       "/tmp/first-worktree",
+		Evidence:  "Created this pull request",
+		UpdatedAt: "2026-12-03T23:42:01.123Z",
 	}
-	if err := WritePrivateJSON(filepath.Join(launchDir, "pr-resume-result.json"), result); err != nil {
+}
+
+func prepareFakePRLookup(t *testing.T, root, profile string, candidates []prSessionCandidate) string {
+	t.Helper()
+	t.Setenv("PI_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("OMP_PROFILE", "")
+	t.Setenv("PI_PROFILE", "")
+	scope, err := protocol.GetScope(profile, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	err := readPRResumeResult(launchDir, token)
-
-	if err == nil || err.Error() != "OMP refused to resume the PR conversation" {
-		t.Fatalf("expected a refusal, got %v", err)
+	adapter := filepath.Join(root, "omp", "index.js")
+	output, err := json.Marshal(candidates)
+	if err != nil {
+		t.Fatal(err)
 	}
+	finder := filepath.Join(root, "linux", "find-pr-sessions.js")
+	node := "#!/bin/sh\n" +
+		"test \"$#\" -eq 4 && test \"$1\" = " + shellQuote(finder) +
+		" && test \"$2\" = " + shellQuote(scope.AgentDir) +
+		" && test \"$3\" = " + shellQuote(scope.ID) +
+		" && test \"$4\" = " + shellQuote(testPRResumeURL) + " || exit 9\n" +
+		"printf '%s\\n' " + shellQuote(string(output)) + "\n"
+	if err := os.WriteFile(filepath.Join(root, "node"), []byte(node), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return adapter
+}
+
+func setPRResumeTerminal(t *testing.T, isTerminal bool) {
+	t.Helper()
+	originalInput, originalOutput := stdinIsTerminal, stdoutIsTerminal
+	stdinIsTerminal, stdoutIsTerminal = func() bool { return isTerminal }, func() bool { return isTerminal }
+	t.Cleanup(func() { stdinIsTerminal, stdoutIsTerminal = originalInput, originalOutput })
+}
+
+func setPRResumeInput(t *testing.T, choice string) {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.WriteString(choice); err != nil {
+		reader.Close()
+		writer.Close()
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		reader.Close()
+		t.Fatal(err)
+	}
+	original := os.Stdin
+	os.Stdin = reader
+	t.Cleanup(func() {
+		os.Stdin = original
+		reader.Close()
+	})
 }

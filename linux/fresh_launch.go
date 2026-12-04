@@ -139,6 +139,23 @@ func freshLaunchEnvironment(scope protocol.Scope, executable, executableCWD, sou
 	return replaceEnvironment(os.Environ(), updates), nil
 }
 
+const ompConfigFilesEnv = "PI_CONFIG_FILES"
+
+func writeNoAutoResumeOverlay(launchDir, filename string) (string, error) {
+	file := filepath.Join(launchDir, filename)
+	if strings.ContainsRune(file, os.PathListSeparator) {
+		return "", errors.New("cannot disable automatic session resume with this runtime directory; its path contains the config file list separator")
+	}
+	if err := os.WriteFile(file, []byte("autoResume: false\n"), 0600); err != nil {
+		return "", fmt.Errorf("disable automatic session resume for this launch: %w", err)
+	}
+	overlays := os.Getenv(ompConfigFilesEnv)
+	if overlays != "" {
+		return overlays + string(os.PathListSeparator) + file, nil
+	}
+	return file, nil
+}
+
 func execFreshLaunch(fresh freshLaunchHandoff, scope protocol.Scope, executable, executableCWD, sourceCWD string) error {
 	wrapper, err := verifyFreshWrapper()
 	if err != nil {
