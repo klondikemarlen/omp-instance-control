@@ -14,13 +14,6 @@ const CANCELLED = {
   message: "PR resume cancelled.",
 }
 const RESUME_ENTRY = "ompi-pr-resume"
-const STARTUP_SELECTOR_ENTRIES = new Set([
-  "model_change",
-  "thinking_level_change",
-  "service_tier_change",
-  "mode_change",
-  "credential_pin",
-])
 const TARGET_CHANGED =
   "The selected PR conversation changed or disappeared; run /ompi resume again."
 const SOURCE_CHANGED =
@@ -28,7 +21,7 @@ const SOURCE_CHANGED =
 const OWNERSHIP_UNCONFIRMED =
   "OMP did not confirm durable ownership of the original PR conversation. Check which conversation is active before continuing."
 
-export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart = false } = {}) {
+export async function resumePullRequest(url, ctx, getRuntime, pi) {
   const runtime = getRuntime()
   const scope = runtime?.launch?.scope
   if (!scope || !runtime.transport) {
@@ -71,21 +64,12 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
   }
 
   const sourceStamp = await savedSessionStamp(source.sessionFile)
-  if (freshStart && (sourceStamp !== undefined || !isFreshPRResumeSession(manager))) {
-    throw new Error("Shell PR resume requires the fresh OMP conversation that opened here.")
-  }
-  if (
-    !freshStart &&
-    (!sourceStamp || (await readSessionHeaderId(source.sessionFile)) !== source.sessionId)
-  ) {
+  if (!sourceStamp || (await readSessionHeaderId(source.sessionFile)) !== source.sessionId) {
     throw new Error("The current OMP transcript is unavailable; save it before resuming PR work.")
   }
 
   async function requireUnchangedSource({ switching = false } = {}) {
     const currentStamp = await savedSessionStamp(source.sessionFile)
-    const sameSource = freshStart
-      ? currentStamp === undefined && isFreshPRResumeSession(manager)
-      : sameStamp(currentStamp, sourceStamp)
     if (
       getRuntime() !== runtime ||
       runtime.launch.scope !== scope ||
@@ -96,7 +80,7 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
       source.cwd !== manager.getRecordedCwd() ||
       !isSameSession(sessionIdentity(ctx), source) ||
       manager.getLeafId() !== sourceLeaf ||
-      !sameSource
+      !sameStamp(currentStamp, sourceStamp)
     ) {
       throw new Error(SOURCE_CHANGED)
     }
@@ -157,12 +141,9 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
     throw new Error(TARGET_CHANGED)
   }
 
-  const sourceDescription = freshStart
-    ? "This fresh conversation has no saved history to replace."
-    : "Your current conversation will stay guarded and saved during the switch."
   const confirmed = await ctx.ui.confirm(
     "Resume the original PR conversation?",
-    `Open ${choice} here and acquire its free OMP ownership lease. ${sourceDescription}`
+    `Open ${choice} here and acquire its free OMP ownership lease. Your current conversation will stay guarded and saved during the switch.`
   )
   if (confirmed !== true) {
     return CANCELLED
@@ -181,9 +162,7 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
     requireFreeLease(probeSessionLeases, target.sessionId)
     // FileSessionStorage's claims share the host's process-local reference
     // count. Protect both journals across the host's async switch and rollback.
-    if (!freshStart) {
-      releaseSource = claimJournal(storage, probeSessionLeases, source)
-    }
+    releaseSource = claimJournal(storage, probeSessionLeases, source)
     releaseTarget = claimJournal(storage, probeSessionLeases, target)
     const latest = await revalidateResumeCandidate(scope, url, target, source.cwd)
     if (!latest || !isSameSession(latest, target) || latest.updatedAt !== target.updatedAt) {
@@ -248,24 +227,6 @@ export async function resumePullRequest(url, ctx, getRuntime, pi, { freshStart =
     releaseSource?.()
     runtime.resumingPR = false
   }
-}
-
-export function isFreshPRResumeSession(manager) {
-  if (manager?.isSessionOnDisk?.() !== false || manager.getHeader().origin !== undefined) {
-    return false
-  }
-
-  // A fresh host may record startup selectors and a data-free activation marker.
-  const entries = manager.getEntries?.()
-  return Array.isArray(entries) && entries.every(isStartupEntry)
-}
-
-function isStartupEntry({ type, customType, data }) {
-  if (type === "custom") {
-    return customType === "session_activation" && data === undefined
-  }
-
-  return STARTUP_SELECTOR_ENTRIES.has(type)
 }
 
 function sessionIdentity(ctx) {

@@ -1,79 +1,16 @@
-import { realpath } from "node:fs/promises"
-
 import { createPRResumeRequests } from "../cli/pr-resume.js"
 import { normalizePRResumeURL } from "../linux/pr-resume.js"
-import { claimLaunchPRResume, recordLaunchPRResumeResult } from "./launcher-context.js"
-import { isFreshPRResumeSession, resumePullRequest } from "./pr-resume.js"
+import { resumePullRequest } from "./pr-resume.js"
 
 export function registerPRResumeControl(pi, getRuntime) {
   const requests = createPRResumeRequests(normalizePRResumeURL)
   registerAgentTool(pi, getRuntime, requests)
 
-  return {
-    async prepareLaunch(state, ctx, requestedScope) {
-      const { launch } = state
-      if (!launch.prResume) return
-
-      try {
-        if (!(await claimLaunchPRResume(launch))) return
-
-        if (launch.scope.id !== requestedScope.id || launch.restartError) {
-          throw new Error("Cannot verify the requested shell PR resume profile and launch options.")
-        }
-
-        if ((await realpath(ctx.cwd)) !== launch.prResume.cwd) {
-          throw new Error("Shell PR resume requires OMP to start in the requesting directory.")
-        }
-        if (!isLaunchSource(state, ctx) || !isFreshPRResumeSession(ctx.sessionManager)) {
-          throw new Error("Shell PR resume requires a fresh local OMP conversation.")
-        }
-        if (!hasDraftAccess(ctx) || ctx.ui.getEditorText() !== "") {
-          throw new Error("Cannot prepare shell PR resume without an empty OMP editor.")
-        }
-
-        ctx.ui.setEditorText(`/ompi resume ${launch.prResume.url}`)
-        state.shellPRResumePending = true
-        ctx.ui.notify(
-          "Press Enter to choose a saved PR conversation, then confirm the switch.",
-          "info"
-        )
-      } catch (error) {
-        const result = refused(error)
-        await recordResult(launch, ctx, result)
-        ctx.ui.notify(result.message, "error")
-      }
-    },
-
-    async run(url, ctx) {
-      const state = getRuntime()
-      const freshStart = state?.shellPRResumePending === true && state.launch.prResume.url === url
-      const resume = () => resumePullRequest(url, ctx, getRuntime, pi, { freshStart })
-      if (!freshStart) {
-        return requests.run(url, terminalIdentity(state, ctx), resume)
-      }
-
-      if (state.shellPRResumeRunning) {
-        throw new Error("Shell PR resume is already in progress in this terminal.")
-      }
-
-      state.shellPRResumeRunning = true
-      try {
-        if (!isLaunchSource(state, ctx)) {
-          throw new Error(
-            "Shell PR resume can only switch the fresh conversation that opened here."
-          )
-        }
-        const result = await resume()
-        await recordResult(state.launch, ctx, result)
-        return result
-      } catch (error) {
-        await recordResult(state.launch, ctx, refused(error))
-        throw error
-      } finally {
-        state.shellPRResumePending = false
-        state.shellPRResumeRunning = false
-      }
-    },
+  return async function runPRResume(url, ctx) {
+    const state = getRuntime()
+    return requests.run(url, terminalIdentity(state, ctx), () =>
+      resumePullRequest(url, ctx, getRuntime, pi)
+    )
   }
 }
 
@@ -122,7 +59,6 @@ function registerAgentTool(pi, getRuntime, requests) {
           state.shutdownRequested ||
           state.exitRequestedSessionId ||
           state.resumingPR ||
-          state.shellPRResumePending ||
           !hasDraftAccess(ctx)
         ) {
           result = refused("This terminal cannot prepare a PR resume right now.")
@@ -153,34 +89,10 @@ function terminalIdentity(state, ctx) {
   }
 }
 
-function isLaunchSource(state, ctx) {
-  const { launchOrigin } = state
-  const { sessionId, sessionFile, cwd } = terminalIdentity(state, ctx)
-  return (
-    sessionId === launchOrigin.sessionId &&
-    sessionFile === launchOrigin.sessionFile &&
-    cwd === launchOrigin.cwd
-  )
-}
-
 function hasDraftAccess(ctx) {
   return typeof ctx.ui.getEditorText === "function" && typeof ctx.ui.setEditorText === "function"
 }
 
-function refused(error) {
-  const message = error instanceof Error ? error.message : String(error)
-  return {
-    status: "refused",
-    // Launcher diagnostics can reach a terminal after OMP has shut down.
-    // eslint-disable-next-line no-control-regex -- Drop untrusted terminal control bytes.
-    message: message.replace(/[\u0000-\u001f\u007f-\u009f]/g, " "),
-  }
-}
-
-async function recordResult(launch, ctx, result) {
-  try {
-    await recordLaunchPRResumeResult(launch, result)
-  } catch {
-    ctx.ui.notify("Could not record the shell PR resume outcome for ompi.", "warning")
-  }
+function refused(message) {
+  return { status: "refused", message }
 }
