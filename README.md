@@ -64,7 +64,9 @@ ompi plugin list
 
 Standard help/version, subcommands, and noninteractive modes retain OMP behavior. `ompi --version` reports the installed OMP version; `ompi control version` reports the wrapper version. Only the first argument `control` selects wrapper commands; names such as `restore` and `instances` outside that namespace pass through to OMP. Interactive launch loads the adapter unless extensions are explicitly disabled.
 
-`ompi control resume SESSION_ID` is a shortcut for `ompi --resume SESSION_ID`. With a PR URL instead, `ompi control resume https://github.com/OWNER/REPO/pull/N` searches saved conversations across worktrees in the selected profile. A headless OMP session sends relevant excerpts to the configured model to identify substantive work such as implementation, review, or fixes. This uses provider quota and can send private conversation text to the provider. Use the ID form to skip model lookup. One match resumes immediately; if several match, choose one or cancel. A passing mention or a request to find the session is not itself work on the PR.
+`ompi control resume SESSION_ID` is a shortcut for `ompi --resume SESSION_ID`. With a PR URL instead, `ompi control resume https://github.com/OWNER/REPO/pull/N` searches saved conversations across worktrees in the selected profile. One match resumes immediately; if several match, choose one or cancel.
+
+Check `ompi control version` to see which lookup you have. In 5.1.x, a conversation must have created the PR or explicitly reported a push. In 5.2.0, a headless OMP session sends relevant excerpts to the configured model to identify substantive work such as implementation, review, or fixes. A passing mention or a request to find the session is not itself work on the PR. The model lookup uses provider quota and can send private conversation text to the provider. Use the ID form to skip it.
 
 Both inputs use native OMP resume by ID from the invoking shell. OMP handles directory changes, ownership, continuations, and forks as usual. The separate `/ompi resume PR_URL` command inside a saved managed conversation still guards the original session during its switch.
 
