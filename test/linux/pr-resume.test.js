@@ -393,6 +393,15 @@ test("when the agent directory is shared, shell lookup rejects group-writable jo
   assert.deepEqual(candidates, [])
 })
 
+test("when the session archive is unsafe, shell lookup reports that it could not search", async (t) => {
+  // Arrange
+  const { bucket, scope } = await createFixture(t)
+  await chmod(path.dirname(bucket), 0o777)
+
+  // Act / Assert
+  await assert.rejects(findPRSessions(scope, prURL), /Cannot access a safe session archive/)
+})
+
 test("when a private agent directory contains world-writable entries, shell lookup excludes them", async (t) => {
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
@@ -402,7 +411,6 @@ test("when a private agent directory contains world-writable entries, shell look
     jsonl(sessionHeader("world-writable", cwd), creationCall(), creationResult())
   )
   const modeCases = [
-    ["sessions directory", path.dirname(bucket), 0o775, 0o777],
     ["worktree bucket", bucket, 0o775, 0o777],
     ["journal", sessionFile, 0o664, 0o666],
   ]

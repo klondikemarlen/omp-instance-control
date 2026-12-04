@@ -79,7 +79,6 @@ var execWrapperProcess = syscall.Exec
 func execWrapperReplacement(
 	launchDir, executable string, scope protocol.Scope, args []string, cwd, sessionFile string,
 	restart *restartRecord, restoreID string, restoreLock *os.File, nativeTarget *protocol.NativeTarget,
-	baseEnv []string,
 ) error {
 	if nativeTarget != nil {
 		if err := protocol.ValidateNativeTarget(nativeTarget); err != nil {
@@ -145,7 +144,7 @@ func execWrapperReplacement(
 	if scope.Profile == "default" && os.Getenv("PI_CODING_AGENT_DIR") != "" {
 		updates["PI_CODING_AGENT_DIR"] = scope.AgentDir
 	}
-	environment := replaceEnvironment(baseEnv, updates)
+	environment := replaceEnvironment(os.Environ(), updates)
 	execPath := fmt.Sprintf("/proc/self/fd/%d", fd)
 	if err := execWrapperProcess(execPath, []string{executable}, environment); err != nil {
 		return fmt.Errorf("cannot execute installed native wrapper %q: %w", executable, err)

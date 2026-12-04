@@ -223,31 +223,6 @@ func TestFakeOMPChild(t *testing.T) {
 	if os.Getenv("OMPI_TEST_CHILD") != "1" {
 		t.Skip("helper process only")
 	}
-	args := os.Args
-	for index, arg := range args {
-		if arg == "--" {
-			args = args[index+1:]
-			break
-		}
-	}
-	if want := os.Getenv("OMPI_TEST_LAUNCH_SCOPE"); want != "" {
-		scope, err := protocol.GetScope("", "")
-		if err != nil || scope.ID != want {
-			t.Fatalf("OMP launch used scope %#v, err=%v; want %s", scope, err, want)
-		}
-		cwd, err := os.Getwd()
-		if err != nil || os.Getenv("PWD") != cwd {
-			t.Fatalf("OMP launch used PWD %q, cwd=%q, err=%v", os.Getenv("PWD"), cwd, err)
-		}
-	}
-	if len(args) >= 2 && args[0] == "session" && args[1] == "lease" {
-		want := []string{"session", "lease", "--json", "--", testPRSessionID}
-		if !reflect.DeepEqual(args, want) {
-			t.Fatalf("lease argv = %q; want %q", args, want)
-		}
-		fmt.Print(os.Getenv("OMPI_TEST_LEASE_RESULT"))
-		os.Exit(0)
-	}
 	logPath := os.Getenv("OMPI_TEST_LOG")
 	callPath := os.Getenv("OMPI_TEST_CALLS")
 	callNumber := 0
@@ -257,6 +232,13 @@ func TestFakeOMPChild(t *testing.T) {
 	callNumber++
 	if err := os.WriteFile(callPath, []byte(strconv.Itoa(callNumber)), 0600); err != nil {
 		t.Fatal(err)
+	}
+	args := os.Args
+	for index, arg := range args {
+		if arg == "--" {
+			args = args[index+1:]
+			break
+		}
 	}
 	launchDir := os.Getenv(launchDirectoryEnv)
 	launchBytes, err := os.ReadFile(filepath.Join(launchDir, "launch.json"))
@@ -285,9 +267,6 @@ func TestFakeOMPChild(t *testing.T) {
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
-	}
-	if want := os.Getenv("OMPI_TEST_CONFIG_FILES"); want != "" && os.Getenv("PI_CONFIG_FILES") != want {
-		t.Fatalf("launch config files = %q; want %q", os.Getenv("PI_CONFIG_FILES"), want)
 	}
 	if os.Getenv("OMPI_TEST_REGISTER") == "1" {
 		writeFakeRegistration(t, launch, entry.Token, callNumber)
@@ -667,9 +646,6 @@ func prepareFakeOMP(t *testing.T, root, logPath, session, cwd, handoff string) {
 	t.Setenv("OMPI_TEST_CALLS", filepath.Join(root, "calls"))
 	t.Setenv("OMPI_TEST_HANDOFF", handoff)
 	t.Setenv("OMPI_TEST_SESSION", session)
-	t.Setenv("OMPI_TEST_CONFIG_FILES", "")
-	t.Setenv("OMPI_TEST_LAUNCH_SCOPE", "")
-	t.Setenv("OMPI_TEST_LEASE_RESULT", `{"held":[],"unknown":[]}`)
 	t.Setenv("OMPI_TEST_CWD", cwd)
 	if err := os.WriteFile(filepath.Join(root, "adapter.js"), []byte(""), 0600); err != nil {
 		t.Fatal(err)

@@ -215,7 +215,7 @@ func TestFailedWrapperExecRestoresLockDescriptorFlags(t *testing.T) {
 	execWrapperProcess = func(string, []string, []string) error { return syscall.EACCES }
 	t.Cleanup(func() { execWrapperProcess = originalExec })
 	restart := &restartRecord{OperationID: "restart", PreviousInstanceID: strings.Repeat("b", 32)}
-	err = execWrapperReplacement(root, executable, scope, []string{}, root, filepath.Join(root, "session.jsonl"), restart, restoreID, lock, nil, os.Environ())
+	err = execWrapperReplacement(root, executable, scope, []string{}, root, filepath.Join(root, "session.jsonl"), restart, restoreID, lock, nil)
 	if !errors.Is(err, syscall.EACCES) {
 		t.Fatalf("exec failure was not reported: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestPinnedNativeTargetRejectsImageReplacedBeforeOpen(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { execWrapperProcess = originalExec })
-	err := execWrapperReplacement(root, executable, protocol.Scope{}, nil, root, filepath.Join(root, "session"), restart, "", nil, target, os.Environ())
+	err := execWrapperReplacement(root, executable, protocol.Scope{}, nil, root, filepath.Join(root, "session"), restart, "", nil, target)
 	if err == nil || !strings.Contains(err.Error(), "changed after verification") {
 		t.Fatalf("mismatched installed image was not rejected explicitly: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestOpenedNativeImageReplacementHarness(t *testing.T) {
 	}
 	defer func() { execWrapperProcess = originalExec }()
 	restart := &restartRecord{OperationID: "restart", PreviousInstanceID: strings.Repeat("b", 32)}
-	if err := execWrapperReplacement(root, executable, protocol.Scope{}, nil, root, filepath.Join(root, "session"), restart, "", nil, target, os.Environ()); err != nil {
+	if err := execWrapperReplacement(root, executable, protocol.Scope{}, nil, root, filepath.Join(root, "session"), restart, "", nil, target); err != nil {
 		t.Fatal(err)
 	}
 	t.Fatal("native replacement returned without executing")
@@ -343,7 +343,7 @@ func TestNativeWrapperRejectsInvalidInstalledImage(t *testing.T) {
 	if root != "" {
 		executable := filepath.Join(root, "ompi")
 		restart := &restartRecord{OperationID: "restart", PreviousInstanceID: strings.Repeat("b", 32)}
-		err := execWrapperReplacement(root, executable, protocol.Scope{}, nil, root, filepath.Join(root, "session"), restart, "", nil, nil, os.Environ())
+		err := execWrapperReplacement(root, executable, protocol.Scope{}, nil, root, filepath.Join(root, "session"), restart, "", nil, nil)
 		if os.Getenv("OMPI_TEST_INVALID_IMAGE_KIND") == "missing" {
 			if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("missing installed image error = %v, want file not found", err)

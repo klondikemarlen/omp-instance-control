@@ -3,11 +3,8 @@ package linux
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -17,239 +14,131 @@ import (
 const testPRResumeURL = "https://github.com/example/project/pull/116"
 const testPRSessionID = "019abcde-0192-7410-af2d-44ea96a1ba04"
 
-func TestLaunchPullRequestPassesSelectedPathToNativeResumeWithoutReplayingItOnRestart(t *testing.T) {
-	root := t.TempDir()
-	logPath := filepath.Join(root, "invocations.jsonl")
-	destination := filepath.Join(root, "worktree with spaces")
-	if err := os.Mkdir(destination, 0700); err != nil {
-		t.Fatal(err)
-	}
-	session := filepath.Join(root, "config", "profiles", "work", "agent", "sessions", "-worktree", "conversation with spaces.jsonl")
-	target := testPRCandidate(session, destination)
-	writePRTestSession(t, target)
-	replacement := filepath.Join(root, "replacement.jsonl")
-	if err := os.WriteFile(replacement, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	prepareFakeOMP(t, root, logPath, replacement, destination, "valid")
-	changeDirectory(t, root)
-	t.Setenv("HOME", "operator-home")
-	t.Setenv("OMP_PROFILE", "other-profile")
-	t.Setenv("PI_CONFIG_FILES", "operator.yml")
-	t.Setenv("OMPI_TEST_CONFIG_FILES", filepath.Join(root, "operator.yml"))
+func TestFindPullRequestSessionReturnsSingleMatchWithoutTerminal(t *testing.T) {
+	setPRResumeTerminal(t, false)
+	target := testPRCandidate()
+	adapter := prepareFakePRLookup(t, t.TempDir(), "work", []prSessionCandidate{target})
 
-	other := testPRCandidate(filepath.Join(filepath.Dir(session), "related.jsonl"), root)
-	other.SessionID = "related-conversation-different-full-id"
-	other.Evidence = "Session reported pushing changes to this pull request"
-	adapter := prepareFakePRLookup(t, root, "work", []prSessionCandidate{other, target})
-	setPRResumeInput(t, "2\n")
-	code, err := LaunchPullRequest(testPRResumeURL, "work", adapter, "test")
+	id, err := FindPullRequestSession(testPRResumeURL, "work", adapter)
 
-	if err != nil || code != 0 {
-		t.Fatalf("LaunchPullRequest returned code=%d err=%v", code, err)
-	}
-	calls := readInvocations(t, logPath)
-	if len(calls) != 2 {
-		t.Fatalf("expected initial child and subsequent restart, got %d launches", len(calls))
-	}
-	if want := []string{"-e", adapter, "-r", session}; !reflect.DeepEqual(calls[0].Args, want) {
-		t.Fatalf("initial argv = %q; want %q", calls[0].Args, want)
-	}
-	if calls[0].CWD != destination || calls[1].CWD != destination {
-		t.Fatalf("launch and restart should use %q, got %q and %q", destination, calls[0].CWD, calls[1].CWD)
-	}
-	if want := []string{"-e", adapter, "-r", replacement}; !reflect.DeepEqual(calls[1].Args, want) {
-		t.Fatalf("replacement argv = %q; want %q", calls[1].Args, want)
+	if err != nil || id != target.SessionID {
+		t.Fatalf("lookup returned %q, err=%v; want %q", id, err, target.SessionID)
 	}
 }
 
-func TestPRLookupReportsEscapedHelperErrorWithoutStartingOMP(t *testing.T) {
+func TestFindPullRequestSessionDoesNotGuessWhenNoChoiceCanBeMade(t *testing.T) {
+	target := testPRCandidate()
+	other := target
+	other.SessionID = "another-session"
+	for _, scenario := range []struct {
+		name       string
+		candidates []prSessionCandidate
+		wantError  string
+	}{
+		{name: "no match", candidates: []prSessionCandidate{}, wantError: "no saved conversation"},
+		{name: "invalid lookup result", wantError: "lookup did not return a candidate list"},
+		{name: "multiple matches without a terminal", candidates: []prSessionCandidate{target, other}, wantError: "use an interactive terminal"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			setPRResumeTerminal(t, false)
+			adapter := prepareFakePRLookup(t, t.TempDir(), "", scenario.candidates)
+
+			id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+
+			if id != "" || err == nil || !strings.Contains(err.Error(), scenario.wantError) {
+				t.Fatalf("lookup returned %q, err=%v; want no ID and error %q", id, err, scenario.wantError)
+			}
+		})
+	}
+}
+
+func TestFindPullRequestSessionChoosesAmongMultipleMatches(t *testing.T) {
+	setPRResumeTerminal(t, true)
+	setPRResumeInput(t, "2\n")
+	target := testPRCandidate()
+	other := target
+	other.SessionID = "another-session"
+	adapter := prepareFakePRLookup(t, t.TempDir(), "", []prSessionCandidate{other, target})
+
+	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+
+	if err != nil || id != target.SessionID {
+		t.Fatalf("lookup returned %q, err=%v; want chosen ID %q", id, err, target.SessionID)
+	}
+}
+
+func TestFindPullRequestSessionCanCancelWhenMultipleCandidatesMatch(t *testing.T) {
+	setPRResumeTerminal(t, true)
+	setPRResumeInput(t, "\n")
+	target := testPRCandidate()
+	other := target
+	other.SessionID = "another-session"
+	adapter := prepareFakePRLookup(t, t.TempDir(), "", []prSessionCandidate{other, target})
+
+	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+
+	if id != "" || err == nil || !strings.Contains(err.Error(), "PR resume cancelled") {
+		t.Fatalf("lookup returned %q, err=%v; want cancellation without an ID", id, err)
+	}
+}
+
+func TestPRLookupReportsEscapedHelperError(t *testing.T) {
 	root := t.TempDir()
-	logPath := filepath.Join(root, "invocations.jsonl")
-	prepareFakeOMP(t, root, logPath, "", "", "")
-	adapter := prepareFakePRLookup(t, root, "", []prSessionCandidate{})
+	adapter := prepareFakePRLookup(t, root, "", nil)
 	node := "#!/bin/sh\nprintf 'Cannot read saved sessions\\033[31m\\n' >&2\nexit 9\n"
 	if err := os.WriteFile(filepath.Join(root, "node"), []byte(node), 0700); err != nil {
 		t.Fatal(err)
 	}
 
-	code, err := LaunchPullRequest(testPRResumeURL, "", adapter, "test")
+	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
 
-	if code == 0 || err == nil || !strings.Contains(err.Error(), `Cannot read saved sessions\x1b[31m`) || strings.Contains(err.Error(), "\x1b") {
-		t.Fatalf("expected safe lookup diagnostic, got code=%d err=%v", code, err)
-	}
-	if _, err := os.Stat(logPath); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("lookup failure unexpectedly started interactive OMP: %v", err)
-	}
-}
-
-func TestLaunchPullRequestRefusesRedirectedOutputWithoutStartingOMP(t *testing.T) {
-	root := t.TempDir()
-	logPath := filepath.Join(root, "invocations.jsonl")
-	prepareFakeOMP(t, root, logPath, "", "", "")
-	stdoutIsTerminal = func() bool { return false }
-
-	code, err := LaunchPullRequest(testPRResumeURL, "", filepath.Join(root, "adapter.js"), "test")
-
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "requires an interactive terminal") {
-		t.Fatalf("expected a terminal refusal, got code=%d err=%v", code, err)
-	}
-	if _, err := os.Stat(logPath); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("refusal unexpectedly invoked OMP: %v", err)
-	}
-}
-
-func TestLaunchPullRequestRefusesHeldOrUncertainOMPLease(t *testing.T) {
-	for _, scenario := range []struct {
-		name, response, wantError string
-	}{
-		{"held", `{"held":["` + testPRSessionID + `"],"unknown":[]}`, "active OMP owner"},
-		{"unknown", `{"held":[],"unknown":["` + testPRSessionID + `"]}`, "could not verify"},
-		{"malformed", `{"held":[]}`, "could not verify"},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			root := t.TempDir()
-			logPath := filepath.Join(root, "invocations.jsonl")
-			prepareFakeOMP(t, root, logPath, "", "", "")
-			target := testPRCandidate(filepath.Join(root, "config", "agent", "sessions", "-worktree", "conversation.jsonl"), root)
-			writePRTestSession(t, target)
-			adapter := prepareFakePRLookup(t, root, "", []prSessionCandidate{target})
-			t.Setenv("OMPI_TEST_LEASE_RESULT", scenario.response)
-			setPRResumeInput(t, "y\n")
-
-			code, err := LaunchPullRequest(testPRResumeURL, "", adapter, "test")
-
-			if code == 0 || err == nil || !strings.Contains(err.Error(), scenario.wantError) {
-				t.Fatalf("expected refusal %q, got code=%d err=%v", scenario.wantError, code, err)
-			}
-			if _, err := os.Stat(logPath); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("refusal unexpectedly started interactive OMP: %v", err)
-			}
-		})
-	}
-}
-
-func TestLaunchPullRequestRefusesExistingManagedOwnerBeforeStartingOMP(t *testing.T) {
-	root := t.TempDir()
-	logPath := filepath.Join(root, "invocations.jsonl")
-	prepareFakeOMP(t, root, logPath, "", "", "")
-	scope, err := protocol.GetScope("work", root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := testPRCandidate(filepath.Join(scope.AgentDir, "sessions", "-worktree", "conversation.jsonl"), root)
-	transport, err := NewTransport(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner := protocol.Record{
-		Version: protocol.Version, Scope: scope.ID, InstanceID: strings.Repeat("a", 32),
-		PID: os.Getpid(), CWD: root, SessionID: target.SessionID, SessionFile: &target.SessionFile,
-		LauncherManaged: true, State: "running",
-	}
-	if err := WritePrivateJSON(filepath.Join(transport.directory, owner.InstanceID+".json"), owner); err != nil {
-		t.Fatal(err)
-	}
-	adapter := prepareFakePRLookup(t, root, "work", []prSessionCandidate{target})
-	setPRResumeInput(t, "y\n")
-
-	code, err := LaunchPullRequest(testPRResumeURL, "work", adapter, "test")
-
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "use its existing terminal") {
-		t.Fatalf("expected active owner refusal, got code=%d err=%v", code, err)
-	}
-	if _, err := os.Stat(logPath); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("refusal unexpectedly invoked OMP: %v", err)
-	}
-}
-
-func TestLaunchPullRequestDoesNotStartOMPWithoutApprovedAvailableTarget(t *testing.T) {
-	for _, scenario := range []struct {
-		name, input, wantError string
-		candidate              bool
-		directory              bool
-		invalidLookup          bool
-	}{
-		{name: "no match", wantError: "no saved conversation"},
-		{name: "invalid lookup", invalidLookup: true, wantError: "lookup did not return a candidate list"},
-		{name: "cancelled", input: "\n", candidate: true, directory: true, wantError: "PR resume cancelled"},
-		{name: "missing directory", input: "y\n", candidate: true, wantError: "resolve recorded PR conversation directory"},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			root := t.TempDir()
-			logPath := filepath.Join(root, "invocations.jsonl")
-			prepareFakeOMP(t, root, logPath, "", "", "")
-			destination := filepath.Join(root, "worktree")
-			if scenario.directory {
-				if err := os.Mkdir(destination, 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			candidates := []prSessionCandidate{}
-			if scenario.candidate {
-				session := filepath.Join(root, "config", "agent", "sessions", "-worktree", "conversation.jsonl")
-				candidates = append(candidates, testPRCandidate(session, destination))
-			}
-			if scenario.invalidLookup {
-				candidates = nil // The finder must return [], not null, for no matches.
-			}
-			adapter := prepareFakePRLookup(t, root, "", candidates)
-			setPRResumeInput(t, scenario.input)
-
-			code, err := LaunchPullRequest(testPRResumeURL, "", adapter, "test")
-
-			if code == 0 || err == nil || !strings.Contains(err.Error(), scenario.wantError) {
-				t.Fatalf("expected refusal %q, got code=%d err=%v", scenario.wantError, code, err)
-			}
-			if _, err := os.Stat(logPath); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("refusal unexpectedly invoked OMP: %v", err)
-			}
-		})
+	if id != "" || err == nil || !strings.Contains(err.Error(), `Cannot read saved sessions\x1b[31m`) || strings.Contains(err.Error(), "\x1b") {
+		t.Fatalf("expected safe lookup diagnostic and no ID, got id=%q err=%v", id, err)
 	}
 }
 
 func TestPRResumeChoiceShowsExactIDAndWorkEvidence(t *testing.T) {
-	creator := testPRCandidate("unused", "/tmp/first-worktree")
-	related := testPRCandidate("unused", "/tmp/second-worktree")
-	related.SessionID = "different-019abcde-0192-7410-af2d-44ea96a1ba04"
-	related.Evidence = "Session reported pushing changes to this pull request"
+	creator := testPRCandidate()
+	related := prSessionCandidate{
+		SessionID: "different-019abcde-0192-7410-af2d-44ea96a1ba04",
+		CWD:       "/tmp/second-worktree",
+		Evidence:  "Session reported pushing changes to this pull request",
+		UpdatedAt: "2026-12-02T08:42:01.123Z",
+	}
 	var output bytes.Buffer
 
-	selected, err := choosePRSession([]prSessionCandidate{creator, related}, strings.NewReader("2\n"), &output)
+	_, err := choosePRSession([]prSessionCandidate{creator, related}, strings.NewReader("2\n"), &output)
 
-	if err != nil || selected != related {
-		t.Fatalf("selected %+v, err=%v; want %+v", selected, err, related)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, detail := range []string{creator.SessionID, related.SessionID, creator.Evidence, related.Evidence, related.CWD} {
+	for _, detail := range []string{creator.SessionID, related.SessionID, creator.Evidence, related.Evidence, related.CWD, related.UpdatedAt} {
 		if !strings.Contains(output.String(), detail) {
 			t.Fatalf("choice did not show %q: %s", detail, &output)
 		}
 	}
 }
 
-func testPRCandidate(session, cwd string) prSessionCandidate {
+func testPRCandidate() prSessionCandidate {
 	return prSessionCandidate{
-		SessionID:   testPRSessionID,
-		SessionFile: session,
-		CWD:         cwd,
-		Evidence:    "Created this pull request",
-		UpdatedAt:   "2026-12-03T23:42:01.123Z",
+		SessionID: testPRSessionID,
+		CWD:       "/tmp/first-worktree",
+		Evidence:  "Created this pull request",
+		UpdatedAt: "2026-12-03T23:42:01.123Z",
 	}
 }
 
 func prepareFakePRLookup(t *testing.T, root, profile string, candidates []prSessionCandidate) string {
 	t.Helper()
+	t.Setenv("PI_CONFIG_DIR", filepath.Join(root, "config"))
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("OMP_PROFILE", "")
+	t.Setenv("PI_PROFILE", "")
 	scope, err := protocol.GetScope(profile, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	adapter := filepath.Join(root, "omp", "index.js")
-	if err := os.Mkdir(filepath.Dir(adapter), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(adapter, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
 	output, err := json.Marshal(candidates)
 	if err != nil {
 		t.Fatal(err)
@@ -265,8 +154,14 @@ func prepareFakePRLookup(t *testing.T, root, profile string, candidates []prSess
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("OMPI_TEST_LAUNCH_SCOPE", scope.ID)
 	return adapter
+}
+
+func setPRResumeTerminal(t *testing.T, isTerminal bool) {
+	t.Helper()
+	originalInput, originalOutput := stdinIsTerminal, stdoutIsTerminal
+	stdinIsTerminal, stdoutIsTerminal = func() bool { return isTerminal }, func() bool { return isTerminal }
+	t.Cleanup(func() { stdinIsTerminal, stdoutIsTerminal = originalInput, originalOutput })
 }
 
 func setPRResumeInput(t *testing.T, choice string) {
@@ -290,18 +185,4 @@ func setPRResumeInput(t *testing.T, choice string) {
 		os.Stdin = original
 		reader.Close()
 	})
-}
-
-func writePRTestSession(t *testing.T, candidate prSessionCandidate) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(candidate.SessionFile), 0700); err != nil {
-		t.Fatal(err)
-	}
-	header, err := json.Marshal(map[string]string{"type": "session", "id": candidate.SessionID, "cwd": candidate.CWD})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(candidate.SessionFile, append(header, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
 }

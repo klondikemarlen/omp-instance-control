@@ -71,6 +71,10 @@ async function findSavedSessions(lookup) {
     }
     return matches
   })
+  if (lookup.headless && candidates === null) {
+    throw new Error("Cannot access a safe session archive in the selected profile.")
+  }
+
   return (candidates ?? []).sort((left, right) => {
     return (
       right.updatedAt.localeCompare(left.updatedAt) ||
