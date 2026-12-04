@@ -109,7 +109,11 @@ test("when OMP selects matching conversations, lookup preserves their local iden
       { index: 3, snippets: candidates[3].snippets },
     ],
   })
-  assert.ok(!call.argv.some((arg) => arg.includes(url) || /--(?:model|tools|resume)[= ]/.test(arg)))
+  assert.ok(
+    !call.argv.some(
+      (arg) => arg.includes(url) || /^--(?:model|provider|tools|resume)(?:=|$)/.test(arg)
+    )
+  )
   assert.equal(call.profile, "release-work")
   assert.ok(call.config.includes("advisor:\n  enabled: false"))
   assert.ok(call.config.includes("telemetry:\n  otlpExportEnabled: false"))

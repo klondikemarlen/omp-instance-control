@@ -487,6 +487,12 @@ test("when only unrelated references or tool output match, lookup excludes the c
       assistantStatus("Reviewed PR #42: https://github.com/another-owner/project/pull/42."),
     ],
     ["other-number", cwd, assistantStatus(`Validated changes for ${prURL}0.`)],
+    [
+      "contrary-worktree",
+      path.join(root, "example", "project-worktrees", "issue-42-fix"),
+      userMessage(`Review the following patch. ${"Background. ".repeat(100)}See PR #99.`),
+      assistantStatus("Found and fixed a regression in the patch."),
+    ],
     ["tool-output", cwd, creationCall("gh pr view --json url"), creationResult()],
   ]
   for (const [id, directory, ...records] of unrelated) {

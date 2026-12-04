@@ -27,6 +27,7 @@ const REFERENCE_WINDOWS = 4
 const GITHUB_REFERENCE =
   /https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/(?:pull|issues)\/([1-9]\d*)(?![\w-])/gi
 const QUALIFIED_REFERENCE = /(?<![\w./-])([\w-]+\/[\w.-]+)#([1-9]\d*)(?![\w-])/gi
+const SCOPED_REFERENCE = /(?:#|\b(?:issue|pr|pull request)[ #/_-]+)([1-9]\d*)(?![\w-])/gi
 const NATIVE_SESSION_ID = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/
 
 export async function findResumeCandidates(scope, url, cwd = process.cwd()) {
@@ -511,16 +512,13 @@ function collectConversationEvidence({ repository, number }, cwd) {
     "i"
   )
   const inTargetWorktree = worktreeReference.test(cwd)
-  const scopedReference = new RegExp(
-    `(?:#${number}(?![\\w-])|\\b(?:issue|pr|pull request)[ #/_-]+${number}(?![\\w]))`,
-    "i"
-  )
   const windows = []
   let previous
   let pendingWindow
+  let conflictingTurn = false
 
   const findReference = (text) =>
-    referenceOffset(text, repository, number, worktreeReference, scopedReference, hasRepositoryCwd)
+    referenceOffset(text, repository, number, worktreeReference, hasRepositoryCwd)
 
   return {
     inTargetWorktree,
@@ -531,17 +529,26 @@ function collectConversationEvidence({ repository, number }, cwd) {
       if (isUserTurn) {
         previous = undefined
         pendingWindow = undefined
+        conflictingTurn = false
       }
 
       const current = conversationExcerpt(message, findReference)
       if (!current) return
+      if (current.hasConflictingReference) {
+        conflictingTurn = true
+        previous = undefined
+        pendingWindow = undefined
+        return
+      }
+      if (current.hasReference) conflictingTurn = false
+      if (conflictingTurn) return
 
       if (pendingWindow) {
         pendingWindow.after = current.snippet
         pendingWindow = undefined
       }
 
-      if (current.hasReference || (inTargetWorktree && !current.hasConflictingReference)) {
+      if (current.hasReference || inTargetWorktree) {
         // Keep the first anchor and the most recent windows, not every repeat.
         if (windows.length === REFERENCE_WINDOWS) windows.splice(1, 1)
         pendingWindow = { before: previous, anchor: current.snippet }
@@ -556,14 +563,7 @@ function collectConversationEvidence({ repository, number }, cwd) {
   }
 }
 
-function referenceOffset(
-  text,
-  repository,
-  number,
-  worktreeReference,
-  scopedReference,
-  hasRepositoryCwd
-) {
+function referenceOffset(text, repository, number, worktreeReference, hasRepositoryCwd) {
   let hasQualifiedReference = false
   for (const pattern of [GITHUB_REFERENCE, QUALIFIED_REFERENCE]) {
     for (const match of text.matchAll(pattern)) {
@@ -578,7 +578,13 @@ function referenceOffset(
   const worktree = worktreeReference.exec(text)
   if (worktree) return worktree.index
 
-  return hasRepositoryCwd ? (scopedReference.exec(text)?.index ?? -1) : -1
+  if (!hasRepositoryCwd) return -1
+  let hasOtherNumber = false
+  for (const match of text.matchAll(SCOPED_REFERENCE)) {
+    if (match[1] === number) return match.index
+    hasOtherNumber = true
+  }
+  return hasOtherNumber ? null : -1
 }
 
 function conversationExcerpt(message, findReference) {
@@ -591,7 +597,7 @@ function conversationExcerpt(message, findReference) {
 
       const candidate = textExcerpt(message.role, block.text, findReference)
       if (candidate?.hasReference) return candidate
-      excerpt ??= candidate
+      if (!excerpt || candidate?.hasConflictingReference) excerpt = candidate
     }
   }
   return excerpt
