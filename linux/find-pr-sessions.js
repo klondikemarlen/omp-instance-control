@@ -7,7 +7,8 @@ try {
 
   const [, , agentDir, id, url] = process.argv
   const candidates = await findPRSessions({ agentDir, id }, url)
-  process.stdout.write(`${JSON.stringify(candidates)}\n`)
+  const shellFields = ["sessionId", "cwd", "evidence", "updatedAt"]
+  process.stdout.write(`${JSON.stringify(candidates, shellFields)}\n`)
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1
