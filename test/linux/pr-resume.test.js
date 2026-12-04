@@ -318,7 +318,7 @@ test("when creation evidence belongs to another directory, lookup and revalidati
   assert.equal(revalidated, null)
 })
 
-test("headless lookup returns complete session identities from sibling worktrees without exposing journal content", async (t) => {
+test("when sibling worktrees contain PR work, shell lookup returns session identities without journal content", async (t) => {
   // Arrange
   const { bucket, cwd, root, scope } = await createFixture(t)
   const worktreeBucket = path.join(path.dirname(bucket), "-project-worktrees-fix")
@@ -375,7 +375,7 @@ test("headless lookup returns complete session identities from sibling worktrees
   assert.deepEqual(interactiveMatches, [])
 })
 
-test("headless lookup rejects a group-writable journal without a private agent directory", async (t) => {
+test("when the agent directory is shared, shell lookup rejects group-writable journals", async (t) => {
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
   const sessionFile = path.join(bucket, filename("group-writable"))
@@ -393,7 +393,7 @@ test("headless lookup rejects a group-writable journal without a private agent d
   assert.deepEqual(candidates, [])
 })
 
-test("headless lookup rejects world-writable descendants even inside a private agent directory", async (t) => {
+test("when a private agent directory contains world-writable entries, shell lookup excludes them", async (t) => {
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
   const sessionFile = path.join(bucket, filename("world-writable"))
@@ -420,7 +420,7 @@ test("headless lookup rejects world-writable descendants even inside a private a
   }
 })
 
-test("headless lookup excludes read-only PR lookups and indirect or nonmatching push reports", async (t) => {
+test("when a PR is only mentioned or the push went elsewhere, shell lookup finds no match", async (t) => {
   // Arrange
   const { bucket, cwd, scope } = await createFixture(t)
   const push = `Pushed a commit to [PR #42](${prURL}).`
@@ -458,7 +458,7 @@ test("headless lookup excludes read-only PR lookups and indirect or nonmatching 
   assert.deepEqual(candidates, [])
 })
 
-test("headless lookup fails without candidate JSON when the scope ID is invalid", async (t) => {
+test("when the scope ID is invalid, shell lookup fails without returning candidates", async (t) => {
   // Arrange
   const { agentDir, id } = (await createFixture(t)).scope
 
