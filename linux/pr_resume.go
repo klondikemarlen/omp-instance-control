@@ -34,7 +34,7 @@ func FindPullRequestSession(url, profile, extensionPath string) (string, error) 
 		return "", err
 	}
 	if stdoutIsTerminal() {
-		fmt.Fprintf(os.Stderr, "Looking for PR conversations in profile %s…\n", scope.Profile)
+		fmt.Fprintf(os.Stderr, "Searching profile %s for PR work with headless OMP…\n", scope.Profile)
 	}
 	candidates, err := findPRSessions(scope, url, extensionPath)
 	if err != nil {
@@ -55,7 +55,7 @@ func FindPullRequestSession(url, profile, extensionPath string) (string, error) 
 
 func findPRSessions(scope protocol.Scope, url, extensionPath string) ([]prSessionCandidate, error) {
 	script := filepath.Join(filepath.Dir(extensionPath), "..", "linux", "find-pr-sessions.js")
-	output, err := exec.Command("node", script, scope.AgentDir, scope.ID, url).Output()
+	output, err := exec.Command("node", script, scope.AgentDir, scope.ID, url, scope.Profile).Output()
 	if err != nil {
 		return nil, prResumeCommandError("PR conversation lookup failed", err)
 	}
@@ -70,7 +70,7 @@ func findPRSessions(scope protocol.Scope, url, extensionPath string) ([]prSessio
 			return nil, errors.New("PR conversation lookup returned an invalid session identity")
 		}
 		switch candidate.Evidence {
-		case "Created this pull request", "Session reported pushing changes to this pull request":
+		case "Created this pull request", "Reviewed this pull request", "Worked on this pull request":
 		default:
 			return nil, errors.New("PR conversation lookup returned unknown evidence")
 		}

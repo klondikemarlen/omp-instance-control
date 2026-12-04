@@ -178,11 +178,10 @@ func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *tes
 			if err := os.WriteFile("omp", []byte(native), 0700); err != nil {
 				t.Fatal(err)
 			}
-			// The finder returns a transcript path and directory that don't
-			// exist. Native OMP, not the shell helper, resolves the ID.
+			// Native OMP resolves the ID; the worktree need not exist.
 			finder := `#!/bin/sh
 printf '%s\n' "$4" > looked-up
-printf '%s\n' '[{"sessionId":"` + id + `","sessionFile":"/missing/archive/session.jsonl","cwd":"/missing/worktree","evidence":"Created this pull request","updatedAt":"2026-12-03T23:42:01.123Z"}]'
+printf '%s\n' '[{"sessionId":"` + id + `","cwd":"/missing/worktree","evidence":"Worked on this pull request","updatedAt":"2026-12-03T23:42:01.123Z"}]'
 `
 			if err := os.WriteFile("node", []byte(finder), 0700); err != nil {
 				t.Fatal(err)

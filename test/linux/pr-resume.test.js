@@ -89,6 +89,13 @@ function assistantStatus(text) {
   })
 }
 
+function userMessage(text) {
+  return messageEntry("request", null, {
+    role: "user",
+    content: [{ type: "text", text }],
+  })
+}
+
 function creationCall(
   command = "gh pr create --draft --title 'Title; still one argument' --body 'Fixes #17'"
 ) {
@@ -320,22 +327,28 @@ test("when creation evidence belongs to another directory, lookup and revalidati
 
 test("when sibling worktrees contain PR work, shell lookup returns session identities without journal content", async (t) => {
   // Arrange
-  const { bucket, cwd, root, scope } = await createFixture(t)
+  const { bucket, cwd, env, root, scope } = await createFixture(t)
   const worktreeBucket = path.join(path.dirname(bucket), "-project-worktrees-fix")
-  const worktreeCwd = path.join(root, "project-worktrees", "fix")
+  const worktreeCwd = path.join(root, "example", "project-worktrees", "issue-42-fix")
   await mkdir(worktreeBucket, { mode: 0o700 })
   await mkdir(worktreeCwd, { recursive: true })
 
   const relatedID = "0197f412-3c4d-7123-8f90-1234567890ab"
   const relatedJournal = path.join(worktreeBucket, filename(relatedID))
   const createdJournal = path.join(bucket, filename("creator"))
-  const push = assistantStatus(
-    `Pushed \`abc1234567\` to [PR #42](${prURL}/files). Private status detail.`
+  await writeFile(
+    relatedJournal,
+    jsonl(
+      sessionHeader(relatedID, worktreeCwd),
+      userMessage("Check whether the patch handles expired leases."),
+      assistantStatus(
+        "Reviewed the lease handling and found an uncovered race. Private review detail."
+      )
+    )
   )
-  await writeFile(relatedJournal, jsonl(sessionHeader(relatedID, worktreeCwd), push))
   await writeFile(
     createdJournal,
-    jsonl(sessionHeader("creator", cwd), push, creationCall(), creationResult())
+    jsonl(sessionHeader("creator", cwd), creationCall(), creationResult())
   )
   await chmod(path.dirname(bucket), 0o775)
   await chmod(bucket, 0o775)
@@ -346,21 +359,49 @@ test("when sibling worktrees contain PR work, shell lookup returns session ident
   const createdActivity = new Date(timestamp)
   await utimes(relatedJournal, relatedActivity, relatedActivity)
   await utimes(createdJournal, createdActivity, createdActivity)
+  const ompStub = path.join(root, "fake-omp")
+  await writeJournalFile(
+    ompStub,
+    `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '[{"index":0,"kind":"reviewed"},{"index":1,"kind":"created"}]'\n`,
+    { mode: 0o700 }
+  )
 
   // Act
-  const result = spawnSync(process.execPath, [finder, scope.agentDir, scope.id, prURL], {
+  const candidates = await findPRSessions(scope, prURL)
+  const result = spawnSync(process.execPath, [finder, scope.agentDir, scope.id, prURL, "default"], {
     cwd: root,
     encoding: "utf8",
+    env: { ...process.env, ...env, OMP_INSTANCE_CONTROL_OMP: ompStub },
   })
   const interactiveMatches = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
+  assert.deepEqual(candidates, [
+    {
+      sessionId: relatedID,
+      sessionFile: relatedJournal,
+      cwd: worktreeCwd,
+      updatedAt: relatedActivity.toISOString(),
+      snippets: [
+        "Journal: checkout path identifies worktree #42 in example/project.",
+        "User: Check whether the patch handles expired leases.",
+        "Assistant: Reviewed the lease handling and found an uncovered race. Private review detail.",
+      ],
+    },
+    {
+      sessionId: "creator",
+      sessionFile: createdJournal,
+      cwd,
+      updatedAt: createdActivity.toISOString(),
+      snippets: [`Journal: a successful gh pr create result returned ${prURL}.`],
+    },
+  ])
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), [
     {
       sessionId: relatedID,
       cwd: worktreeCwd,
-      evidence: "Session reported pushing changes to this pull request",
+      evidence: "Reviewed this pull request",
       updatedAt: relatedActivity.toISOString(),
     },
     {
@@ -426,35 +467,39 @@ test("when a private agent directory contains world-writable entries, shell look
   }
 })
 
-test("when a PR is only mentioned or the push went elsewhere, shell lookup finds no match", async (t) => {
+test("when only unrelated references or tool output match, lookup excludes the conversation", async (t) => {
   // Arrange
-  const { bucket, cwd, scope } = await createFixture(t)
-  const push = `Pushed a commit to [PR #42](${prURL}).`
-  const userClaim = assistantStatus(push)
-  userClaim.message.role = "user"
-  const lookupOnly = [
+  const { bucket, root, scope } = await createFixture(t)
+  const cwd = path.join(root, "example", "project")
+  const differentCwd = path.join(root, "another-owner", "project")
+  const lookalikeWorktree = path.join(root, "example", "project-copy-worktrees", "issue-42-fix")
+  const unrelated = [
+    ["other-owner", differentCwd, userMessage("Please check PR #42 and fix the lease race.")],
+    ["lookalike-worktree", lookalikeWorktree, userMessage("Please fix the lease race for PR #42.")],
     [
-      "lookup",
-      creationCall("gh pr view --json url"),
-      creationResult(),
-      assistantStatus(`Found the session that pushed to [PR #42](${prURL}).`),
+      "other-repository",
+      cwd,
+      userMessage("Implement the requested changes for example/project-copy#42."),
     ],
-    ["nonmatching-id", assistantStatus(`Pushed the fix to ${prURL}0.`)],
     [
-      "nonmatching-repository",
-      assistantStatus(
-        "Pushed a commit to [PR #42](https://github.com/example/project-copy/pull/42)."
-      ),
+      "other-qualified-pr",
+      cwd,
+      assistantStatus("Reviewed PR #42: https://github.com/another-owner/project/pull/42."),
     ],
-    ["other-destination", assistantStatus(`Pushed the fix to main. See [PR #42](${prURL}).`)],
-    ["planned-push", assistantStatus(`I will push the fix to [PR #42](${prURL}).`)],
-    ["push-question", assistantStatus(`Pushed a commit to [PR #42](${prURL})?`)],
-    ["quoted-push", assistantStatus(`> ${push}`)],
-    ["fenced-push", assistantStatus(`Example:\n\`\`\`text\n${push}\n\`\`\``)],
-    ["user-claim", userClaim],
+    ["other-number", cwd, assistantStatus(`Validated changes for ${prURL}0.`)],
+    [
+      "contrary-worktree",
+      path.join(root, "example", "project-worktrees", "issue-42-fix"),
+      userMessage(`Review the following patch. ${"Background. ".repeat(100)}See PR #99.`),
+      assistantStatus("Found and fixed a regression in the patch."),
+    ],
+    ["tool-output", cwd, creationCall("gh pr view --json url"), creationResult()],
   ]
-  for (const [id, ...records] of lookupOnly) {
-    await writeFile(path.join(bucket, filename(id)), jsonl(sessionHeader(id, cwd), ...records))
+  for (const [id, directory, ...records] of unrelated) {
+    await writeFile(
+      path.join(bucket, filename(id)),
+      jsonl(sessionHeader(id, directory), ...records)
+    )
   }
 
   // Act
@@ -464,12 +509,105 @@ test("when a PR is only mentioned or the push went elsewhere, shell lookup finds
   assert.deepEqual(candidates, [])
 })
 
+test("when a conversation references the target PR, lookup includes adjacent work context", async (t) => {
+  // Arrange
+  const { bucket, root, cwd, scope } = await createFixture(t)
+  const repositoryCwd = path.join(root, "example", "project")
+  const siblingCwd = path.join(root, "example", "project-worktrees", "issue-17-fix")
+  const references = [
+    [cwd, "Please review https://github.com/EXAMPLE/Project/issues/42."],
+    [cwd, "Please review Example/Project#42."],
+    [cwd, "Please review the /workspace/example/project-worktrees/issue-42-fix checkout."],
+    [repositoryCwd, "Please review PR #42."],
+    [siblingCwd, "Check whether PR #42 also needs this fix."],
+  ]
+  for (const [index, [directory, request]] of references.entries()) {
+    const id = `conversation-${index}`
+    await writeFile(
+      path.join(bucket, filename(id)),
+      jsonl(
+        sessionHeader(id, directory),
+        assistantStatus("Previous request was about something else."),
+        userMessage(request),
+        assistantStatus("Review reproduced the lease race; the retry path bypasses expiry.")
+      )
+    )
+  }
+
+  // Act
+  const candidates = await findPRSessions(scope, prURL)
+
+  // Assert
+  assert.deepEqual(
+    Object.fromEntries(candidates.map(({ sessionId, snippets }) => [sessionId, snippets])),
+    Object.fromEntries(
+      references.map(([, request], index) => [
+        `conversation-${index}`,
+        [
+          `User: ${request}`,
+          "Assistant: Review reproduced the lease race; the retry path bypasses expiry.",
+        ],
+      ])
+    )
+  )
+})
+
+test("when PR work appears late in a large journal, lookup returns bounded excerpts", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  const sessionFile = path.join(bucket, filename("large-session"))
+  const oversized = userMessage("Unrelated output ".repeat(40_000))
+  const largeAnchor = `A preamble. ${"x".repeat(3000)}\nReview ${prURL} for the lease race.`
+  await writeFile(
+    sessionFile,
+    jsonl(
+      sessionHeader("large-session", cwd),
+      ...Array(6).fill(oversized),
+      userMessage(largeAnchor),
+      assistantStatus("Found and fixed the expiry race.")
+    )
+  )
+
+  // Act
+  const [candidate] = await findPRSessions(scope, prURL)
+
+  // Assert
+  assert.equal(candidate.sessionId, "large-session")
+  assert.equal(candidate.snippets.length, 2)
+  assert.ok(candidate.snippets[0].includes(`Review ${prURL} for the lease race.`))
+  assert.ok(candidate.snippets[0].length <= 560)
+  assert.equal(candidate.snippets[1], "Assistant: Found and fixed the expiry race.")
+})
+
+test("when forks and continuations have native session identities, only shell lookup accepts them", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  for (const [id, fields] of [
+    ["fork", { parentSession: "source" }],
+    ["continuation", { continuationOf: "source" }],
+    ["-looks-like-a-flag", { continuationOf: "source" }],
+  ]) {
+    await writeFile(
+      path.join(bucket, filename(id)),
+      jsonl(sessionHeader(id, cwd, fields), creationCall(), creationResult())
+    )
+  }
+
+  // Act
+  const shellMatches = await findPRSessions(scope, prURL)
+  const slashMatches = await findResumeCandidates(scope, prURL, cwd)
+
+  // Assert
+  assert.deepEqual(shellMatches.map(({ sessionId }) => sessionId).sort(), ["continuation", "fork"])
+  assert.deepEqual(slashMatches, [])
+})
+
 test("when the scope ID is invalid, shell lookup fails without returning candidates", async (t) => {
   // Arrange
   const { agentDir, id } = (await createFixture(t)).scope
 
   // Act
-  const result = spawnSync(process.execPath, [finder, agentDir, `${id}\n`, prURL], {
+  const result = spawnSync(process.execPath, [finder, agentDir, `${id}\n`, prURL, "default"], {
     encoding: "utf8",
   })
 
@@ -494,7 +632,6 @@ test("when journals cross a storage boundary, lookup excludes them from the curr
   const outsideHardlink = path.join(otherBucket, filename("hardlinked"))
   const readOnly = path.join(bucket, filename("readonly"))
   const chrome = path.join(bucket, filename("chrome"))
-  const fork = path.join(bucket, filename("fork"))
   await mkdir(otherBucket, {
     mode: 0o700,
     recursive: true,
@@ -515,10 +652,6 @@ test("when journals cross a storage boundary, lookup excludes them from the curr
     origin: "chrome",
   })
   await writeFile(chrome, jsonl(chromeHeader, creationCall(), creationResult()))
-  const forkHeader = sessionHeader("fork", cwd, {
-    parentSession: "original",
-  })
-  await writeFile(fork, jsonl(forkHeader, creationCall(), creationResult()))
   await chmod(readOnly, 0o400)
   await symlink(foreign, symlinked)
   await symlink(otherBucket, path.join(path.dirname(bucket), "-alias"))
@@ -647,6 +780,7 @@ test("when ownership evidence disappears or a transfer is unreadable, revalidati
   await appendFile(sessionFile, jsonl(opaque))
   // Assert
   assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
+  assert.deepEqual(await findPRSessions(scope, prURL), [])
 
   await writeFile(sessionFile, header)
   assert.equal(await revalidateResumeCandidate(scope, prURL, candidate, cwd), null)
