@@ -16,16 +16,33 @@ const RECORD_BYTES = 512 * 1024
 const TRANSFER_MARKER = Buffer.from('"session-transfer"')
 const ASSISTANT_ROLE = Buffer.from('"assistant"')
 const GITHUB_CLI = Buffer.from("gh")
+const GITHUB_URL = Buffer.from("https://github.com/")
 const OPAQUE_TRANSFER = Symbol("oversized transfer record")
 const TITLE_SLOT_BYTES = 256
 const CREATE_EVIDENCE = "Created this pull request"
+const PUSH_REPORT_EVIDENCE = "Session reported pushing changes to this pull request"
+const PUSH_REPORT_PREFIX =
+  /^ {0,3}(?:[-*][ \t]+)?(?:I )?pushed (?:(?:a |the )?(?:commit|changes|fix|update)(?: `[a-f0-9]{7,64}`)?|`[a-f0-9]{7,64}`) to /i
+const PR_REPORT_LINK =
+  /^(?:\[[^\]]+\]\((https:\/\/github\.com\/[^)\s]+)\)|<?(https:\/\/github\.com\/[^<>\s]+)>?)/
 
 export async function findResumeCandidates(scope, url, cwd = process.cwd()) {
-  const lookup = createLookup(scope, url, cwd)
+  const lookup = createLookup(scope, url)
+  if (!lookup || !isAbsolutePath(cwd)) return []
+
+  return findSavedSessions({ ...lookup, cwd })
+}
+
+export async function findPRSessions(scope, url) {
+  const lookup = createLookup(scope, url)
   if (!lookup) {
-    return []
+    throw new Error("Expected an OMP profile and a qualified GitHub pull request URL.")
   }
 
+  return findSavedSessions({ ...lookup, includePushReports: true })
+}
+
+async function findSavedSessions(lookup) {
   const candidates = await withSessionsDirectory(lookup, async (sessions) => {
     const matches = []
     for await (const bucket of directoryEntries(sessions)) {
@@ -55,8 +72,8 @@ export async function findResumeCandidates(scope, url, cwd = process.cwd()) {
 }
 
 export async function revalidateResumeCandidate(scope, url, candidate, cwd) {
-  const lookup = createLookup(scope, url, cwd)
-  if (!lookup || !isAbsolutePath(candidate?.sessionFile)) {
+  const lookup = createLookup(scope, url)
+  if (!lookup || !isAbsolutePath(cwd) || !isAbsolutePath(candidate?.sessionFile)) {
     return null
   }
 
@@ -68,7 +85,9 @@ export async function revalidateResumeCandidate(scope, url, candidate, cwd) {
   }
 
   const refreshed = await withSessionsDirectory(lookup, (sessions) =>
-    withBucket(sessions, bucket, (directory) => inspectTranscript(lookup, directory, bucket, file))
+    withBucket(sessions, bucket, (directory) =>
+      inspectTranscript({ ...lookup, cwd }, directory, bucket, file)
+    )
   )
   if (
     refreshed?.sessionId === candidate.sessionId &&
@@ -80,13 +99,14 @@ export async function revalidateResumeCandidate(scope, url, candidate, cwd) {
   return null
 }
 
-function createLookup(scope, url, cwd) {
+function createLookup(scope, url) {
   const canonicalURL = normalizePRResumeURL(url)
   if (
     !isAbsolutePath(scope?.agentDir) ||
-    !/^[a-f0-9]{16}$/.test(scope.id) ||
-    !canonicalURL ||
-    !isAbsolutePath(cwd)
+    typeof scope.id !== "string" ||
+    scope.id.length !== 16 ||
+    !/^[a-f0-9]+$/.test(scope.id) ||
+    !canonicalURL
   ) {
     return null
   }
@@ -94,7 +114,6 @@ function createLookup(scope, url, cwd) {
   return {
     sessionsRoot: path.join(scope.agentDir, "sessions"),
     url: canonicalURL,
-    cwd,
   }
 }
 
@@ -196,10 +215,10 @@ function unavailablePath(error) {
 }
 
 async function inspectTranscript(lookup, directory, bucket, name) {
-  const sessionId = SESSION_FILE.exec(name)?.[1]
-  if (!sessionId) {
-    return null
-  }
+  const match = SESSION_FILE.exec(name)
+  if (!match || match[0] !== name) return null
+
+  const sessionId = match[1]
 
   const sessionFile = path.join(lookup.sessionsRoot, bucket, name)
   let transcript
@@ -230,12 +249,15 @@ async function inspectTranscript(lookup, directory, bucket, name) {
       return null
     }
 
-    // The host can reopen only original sessions in the current directory.
-    if (header.cwd !== lookup.cwd || header.parentSession || header.continuationOf) {
+    if (
+      (lookup.cwd !== undefined && header.cwd !== lookup.cwd) ||
+      header.parentSession ||
+      header.continuationOf
+    ) {
       return null
     }
 
-    const evidence = await findEvidence(lines, lookup.url, header)
+    const evidence = await findEvidence(lines, lookup, header)
     if (!evidence) {
       return null
     }
@@ -345,25 +367,30 @@ async function* readLines(file, size) {
   if (carried > 0 && !oversized) yield record.subarray(0, carried)
 }
 
-async function findEvidence(lines, url, header) {
+async function findEvidence(lines, { url, includePushReports }, header) {
   const isLegacy = header.version === undefined || header.version === 1
   let evidence = null
   let latestTransfer
   const calls = new Set()
   let assistantEntryId
   let lastResultEntryId
+
   for await (const line of lines) {
     if (line === OPAQUE_TRANSFER) {
       return null
     }
 
     const mayBeTransfer = line?.includes(TRANSFER_MARKER)
+    const mayReportPush = includePushReports && !evidence && line?.includes(GITHUB_URL)
     if (!mayBeTransfer) {
-      if (evidence) {
+      if (evidence === CREATE_EVIDENCE) {
         continue
       }
 
-      if (calls.size === 0 && (!line?.includes(ASSISTANT_ROLE) || !line.includes(GITHUB_CLI))) {
+      if (
+        calls.size === 0 &&
+        (!line?.includes(ASSISTANT_ROLE) || (!line.includes(GITHUB_CLI) && !mayReportPush))
+      ) {
         continue
       }
     }
@@ -384,7 +411,7 @@ async function findEvidence(lines, url, header) {
 
       if (transfer) latestTransfer = transfer
     }
-    if (evidence || entry.type !== "message") {
+    if (evidence === CREATE_EVIDENCE || entry.type !== "message") {
       continue
     }
 
@@ -400,6 +427,10 @@ async function findEvidence(lines, url, header) {
       if (!Array.isArray(message.content) || ["aborted", "error"].includes(message.stopReason)) {
         continue
       }
+      if (mayReportPush && hasReportedPRPush(message.content, url)) {
+        evidence = PUSH_REPORT_EVIDENCE
+      }
+
       for (const block of message.content) {
         if (
           block?.type === "toolCall" &&
@@ -432,6 +463,44 @@ async function findEvidence(lines, url, header) {
     }
   }
   return latestTransfer === "departed" || latestTransfer === "forked" ? null : evidence
+}
+
+// Treat a direct assistant status statement as a report, not as proof of a
+// push. URLs elsewhere in the transcript and quoted examples do not qualify.
+function hasReportedPRPush(content, url) {
+  for (const block of content) {
+    if (block?.type !== "text" || typeof block.text !== "string") continue
+
+    let fence
+    for (const line of block.text.split(/\r?\n/)) {
+      const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+      if (delimiter) {
+        if (!fence) {
+          fence = delimiter[1]
+        } else if (
+          fence[0] === delimiter[1][0] &&
+          fence.length <= delimiter[1].length &&
+          delimiter[2].trim() === ""
+        ) {
+          fence = undefined
+        }
+        continue
+      }
+      if (fence) continue
+
+      const prefix = PUSH_REPORT_PREFIX.exec(line)
+      if (!prefix) continue
+
+      const destination = line.slice(prefix[0].length)
+      const link = PR_REPORT_LINK.exec(destination)
+      if (!link || destination[link[0].length] === "?") continue
+
+      const reportedURL = link[1] ?? link[2].replace(/[.,!:;]+$/, "")
+      const prURL = reportedURL.replace(/\/(?:files|commits|checks)$/, "")
+      if (normalizePRResumeURL(prURL) === url) return true
+    }
+  }
+  return false
 }
 
 // Mirror the structured markers in OMP's session/session-transfer.ts. A stale
