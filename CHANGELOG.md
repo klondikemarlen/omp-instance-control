@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.2.0 - 2026-12-04
+
+- Shell PR resume now uses headless OMP to find conversations that worked on a PR, including reviews that did not create it or push commits. Direct session IDs still bypass lookup.
+
 ## 5.1.0 - 2026-12-03
 
 - `ompi control resume` accepts a session ID or GitHub PR URL. A PR lookup searches across worktrees and asks for a choice only when several sessions match. Both inputs use ordinary OMP resume by ID.
