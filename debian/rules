@@ -16,7 +16,7 @@ go_module_flags := -mod=readonly -modfile=$(build_modfile)
 	dh $@
 
 override_dh_auto_build: $(build_modfile)
-	CGO_ENABLED=0 go build $(go_module_flags) -trimpath -ldflags="-s -w -X main.version=5.1.1" -o debian/build/ompi ./cli/cmd/ompi
+	CGO_ENABLED=0 go build $(go_module_flags) -trimpath -ldflags="-s -w -X main.version=5.2.0" -o debian/build/ompi ./cli/cmd/ompi
 
 override_dh_auto_test: $(build_modfile)
 	OMPI_USAGE=0 go test $(go_module_flags) ./...
@@ -55,6 +55,7 @@ override_dh_auto_install:
 	install -D -m 0644 linux/legacy-recovery.js debian/omp-instance-control/usr/share/omp-instance-control/linux/legacy-recovery.js
 	install -D -m 0644 linux/pr-resume.js debian/omp-instance-control/usr/share/omp-instance-control/linux/pr-resume.js
 	install -D -m 0644 linux/find-pr-sessions.js debian/omp-instance-control/usr/share/omp-instance-control/linux/find-pr-sessions.js
+	install -D -m 0644 linux/classify-pr-sessions.js debian/omp-instance-control/usr/share/omp-instance-control/linux/classify-pr-sessions.js
 	install -D -m 0644 protocol/index.js debian/omp-instance-control/usr/share/omp-instance-control/protocol/index.js
 
 override_dh_auto_clean:
