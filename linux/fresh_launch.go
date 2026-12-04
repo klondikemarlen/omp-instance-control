@@ -124,19 +124,44 @@ func freshLaunchEnvironment(scope protocol.Scope, executable, executableCWD, sou
 		updates["PI_CODING_AGENT_DIR"] = scope.AgentDir
 	}
 	if value := os.Getenv(ompConfigFilesEnv); value != "" {
-		files := filepath.SplitList(value)
-		for i, file := range files {
-			if file != "" && file != "~" && !strings.HasPrefix(file, "~/") {
-				absolute := absolutePath(sourceCWD, file)
-				if strings.ContainsRune(absolute, os.PathListSeparator) {
-					return nil, errors.New("cannot preserve the original config overlay path list")
-				}
-				files[i] = absolute
-			}
+		files, err := resolveConfigOverlayPaths(value, sourceCWD)
+		if err != nil {
+			return nil, err
 		}
-		updates[ompConfigFilesEnv] = strings.Join(files, string(os.PathListSeparator))
+		updates[ompConfigFilesEnv] = files
 	}
 	return replaceEnvironment(os.Environ(), updates), nil
+}
+
+func resolveConfigOverlayPaths(value, sourceCWD string) (string, error) {
+	files := filepath.SplitList(value)
+	for i, file := range files {
+		if file == "" || file == "~" || strings.HasPrefix(file, "~/") {
+			continue
+		}
+		absolute := absolutePath(sourceCWD, file)
+		if strings.ContainsRune(absolute, os.PathListSeparator) {
+			return "", errors.New("cannot preserve the original config overlay path list")
+		}
+		files[i] = absolute
+	}
+	return strings.Join(files, string(os.PathListSeparator)), nil
+}
+
+const ompConfigFilesEnv = "PI_CONFIG_FILES"
+
+func writeNoAutoResumeOverlay(launchDir, filename, overlays string) (string, error) {
+	file := filepath.Join(launchDir, filename)
+	if strings.ContainsRune(file, os.PathListSeparator) {
+		return "", errors.New("cannot disable automatic session resume with this runtime directory; its path contains the config file list separator")
+	}
+	if err := os.WriteFile(file, []byte("autoResume: false\n"), 0600); err != nil {
+		return "", fmt.Errorf("disable automatic session resume for this launch: %w", err)
+	}
+	if overlays != "" {
+		return overlays + string(os.PathListSeparator) + file, nil
+	}
+	return file, nil
 }
 
 func execFreshLaunch(fresh freshLaunchHandoff, scope protocol.Scope, executable, executableCWD, sourceCWD string) error {

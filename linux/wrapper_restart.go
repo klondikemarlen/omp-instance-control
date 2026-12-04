@@ -22,25 +22,23 @@ const (
 )
 
 type wrapperExecState struct {
-	Version             int            `json:"version"`
-	Token               string         `json:"token"`
-	Scope               protocol.Scope `json:"scope"`
-	Args                []string       `json:"args"`
-	CWD                 string         `json:"cwd"`
-	SessionFile         string         `json:"sessionFile"`
-	Restart             restartRecord  `json:"restart"`
-	RestoreID           string         `json:"restoreId"`
-	LockFD              int            `json:"lockFd"`
-	UnconfirmedPRResume bool           `json:"unconfirmedPRResume,omitempty"`
+	Version     int            `json:"version"`
+	Token       string         `json:"token"`
+	Scope       protocol.Scope `json:"scope"`
+	Args        []string       `json:"args"`
+	CWD         string         `json:"cwd"`
+	SessionFile string         `json:"sessionFile"`
+	Restart     restartRecord  `json:"restart"`
+	RestoreID   string         `json:"restoreId"`
+	LockFD      int            `json:"lockFd"`
 }
 
 type resumeState struct {
-	cwd                 string
-	sessionFile         string
-	restart             restartRecord
-	recoveryFile        string
-	observer            restartObserver
-	unconfirmedPRResume bool
+	cwd          string
+	sessionFile  string
+	restart      restartRecord
+	recoveryFile string
+	observer     restartObserver
 }
 
 func currentWrapperExecutable() (string, error) {
@@ -81,7 +79,7 @@ var execWrapperProcess = syscall.Exec
 func execWrapperReplacement(
 	launchDir, executable string, scope protocol.Scope, args []string, cwd, sessionFile string,
 	restart *restartRecord, restoreID string, restoreLock *os.File, nativeTarget *protocol.NativeTarget,
-	unconfirmedPRResume bool,
+	baseEnv []string,
 ) error {
 	if nativeTarget != nil {
 		if err := protocol.ValidateNativeTarget(nativeTarget); err != nil {
@@ -118,7 +116,6 @@ func execWrapperReplacement(
 	state := wrapperExecState{
 		Version: 1, Token: token, Scope: scope, Args: args,
 		CWD: cwd, SessionFile: sessionFile, Restart: *restart, RestoreID: restoreID,
-		UnconfirmedPRResume: unconfirmedPRResume,
 	}
 	oldDescriptorFlags := 0
 	if restoreLock != nil {
@@ -148,7 +145,7 @@ func execWrapperReplacement(
 	if scope.Profile == "default" && os.Getenv("PI_CODING_AGENT_DIR") != "" {
 		updates["PI_CODING_AGENT_DIR"] = scope.AgentDir
 	}
-	environment := replaceEnvironment(os.Environ(), updates)
+	environment := replaceEnvironment(baseEnv, updates)
 	execPath := fmt.Sprintf("/proc/self/fd/%d", fd)
 	if err := execWrapperProcess(execPath, []string{executable}, environment); err != nil {
 		return fmt.Errorf("cannot execute installed native wrapper %q: %w", executable, err)
@@ -173,12 +170,11 @@ func resumeWrapper(args []string, extensionPath, nativeVersion string) (int, err
 	return launchWithResume(
 		state.Args, extensionPath, nativeVersion, state.RestoreID, lock,
 		&resumeState{
-			cwd:                 state.CWD,
-			sessionFile:         state.SessionFile,
-			restart:             state.Restart,
-			recoveryFile:        existingRestartRecovery(state.Scope, state.Restart.OperationID),
-			observer:            observeRestart(state.Scope, state.Restart),
-			unconfirmedPRResume: state.UnconfirmedPRResume,
+			cwd:          state.CWD,
+			sessionFile:  state.SessionFile,
+			restart:      state.Restart,
+			recoveryFile: existingRestartRecovery(state.Scope, state.Restart.OperationID),
+			observer:     observeRestart(state.Scope, state.Restart),
 		},
 	)
 }

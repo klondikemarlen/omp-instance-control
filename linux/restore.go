@@ -627,16 +627,16 @@ func readProcessStartTime(pid int) (string, error) {
 	return startTime, nil
 }
 
-func restoreConfigEnvironment(configRoot string) (string, string, error) {
+func scopeConfigEnvironment(configRoot string) (string, string, error) {
 	home := os.Getenv("HOME")
 	if home == "" {
 		currentUser, err := user.Current()
 		if err != nil {
-			return "", "", fmt.Errorf("resolve home directory for restore: %w", err)
+			return "", "", fmt.Errorf("resolve home directory for OMP scope: %w", err)
 		}
 		home = currentUser.HomeDir
 		if home == "" {
-			return "", "", errors.New("no home directory is available for restore")
+			return "", "", errors.New("no home directory is available for OMP scope")
 		}
 	}
 	absoluteHome, err := filepath.Abs(home)
@@ -647,13 +647,13 @@ func restoreConfigEnvironment(configRoot string) (string, string, error) {
 	// OMP joins PI_CONFIG_DIR to HOME, even if PI_CONFIG_DIR starts with a slash.
 	configDir, err := filepath.Rel(absoluteHome, configRoot)
 	if err != nil {
-		return "", "", fmt.Errorf("make restore configuration directory relative to home: %w", err)
+		return "", "", fmt.Errorf("make OMP configuration directory relative to home: %w", err)
 	}
 	return absoluteHome, configDir, nil
 }
 
 func anchorRestoreEnvironment(scope protocol.Scope) (func(), error) {
-	home, configDir, err := restoreConfigEnvironment(scope.ConfigRoot)
+	home, configDir, err := scopeConfigEnvironment(scope.ConfigRoot)
 	if err != nil {
 		return nil, err
 	}

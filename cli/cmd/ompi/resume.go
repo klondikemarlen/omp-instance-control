@@ -12,10 +12,10 @@ import (
 
 const resumeHelp = `Usage: ompi control resume PR_URL [--profile NAME]
 
-Open the original GitHub pull request conversation in this terminal and directory.
-In OMP, submit the prepared slash command, then review and confirm the resume.
-An interactive terminal is required.
-Live or uncertain targets are refused; no conversation is forked.
+Find saved conversations in the selected profile before opening OMP.
+Choose a conversation to pass to native OMP resume in its recorded directory.
+An interactive terminal is required. Known live or uncertain owners are refused.
+OMP may follow a continuation or fork; this does not verify an original-session switch.
 `
 
 func runResume(args []string) (int, error) {

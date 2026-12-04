@@ -41,8 +41,14 @@ type launchRecord struct {
 	CanFreshLaunch                    bool                  `json:"canFreshLaunch,omitempty"`
 	SupportsInstalledWrapperSelection bool                  `json:"supportsInstalledWrapperSelection"`
 	Native                            *nativeImage          `json:"native,omitempty"`
-	PRResume                          *prResumeRequest      `json:"prResume,omitempty"`
 	EmergencyInstanceID               string                `json:"emergencyInstanceId,omitempty"`
+}
+
+type launchLocation struct {
+	cwd        string
+	scope      protocol.Scope
+	executable string
+	env        []string
 }
 
 type restartRecord struct {
@@ -94,18 +100,7 @@ func launchWithResume(args []string, extensionPath, nativeVersion, restoreID str
 	return launchManaged(args, extensionPath, nativeVersion, restoreID, restoreLock, resume, nil, false)
 }
 
-func launchManaged(args []string, extensionPath, nativeVersion, restoreID string, restoreLock *os.File, resume *resumeState, prResume *prResumeRequest, fresh bool) (code int, launchError error) {
-	var prResumeError error
-	if resume != nil && resume.unconfirmedPRResume {
-		prResumeError = errors.New("the PR resume was not completed before the terminal restarted")
-	}
-	// Report the original request after the independent restart recovery defer.
-	defer func() {
-		if code == 0 && launchError == nil && prResumeError != nil {
-			code, launchError = 1, prResumeError
-		}
-	}()
-
+func launchManaged(args []string, extensionPath, nativeVersion, restoreID string, restoreLock *os.File, resume *resumeState, location *launchLocation, fresh bool) (code int, launchError error) {
 	recoveryFile := ""
 	if resume != nil {
 		recoveryFile = resume.recoveryFile
@@ -131,19 +126,16 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		pendingReplacement.observe("replacement-failed", "replacement-prepare", nil, 0)
 	}()
 	if !isInteractiveLaunch(args) || isReservedCommand(args) || !stdinIsTerminal() || !stdoutIsTerminal() {
-		if prResume != nil {
-			return 1, errors.New("PR resume requires an interactive terminal to confirm the resume in OMP")
+		if location != nil {
+			return 1, errors.New("PR resume requires an interactive terminal")
 		}
 		if fresh {
 			return 1, errors.New("fresh launch requires an interactive terminal")
 		}
 		return runPassthrough(args)
 	}
-	if !filepath.IsAbs(extensionPath) {
-		return 0, fmt.Errorf("extension path must be absolute: %s", extensionPath)
-	}
-	if _, err := os.Stat(extensionPath); err != nil {
-		return 0, fmt.Errorf("cannot access OMP instance-control adapter %s: %w", extensionPath, err)
+	if err := requireLaunchAdapter(extensionPath); err != nil {
+		return 0, err
 	}
 
 	signals := make(chan os.Signal, 1)
@@ -157,16 +149,12 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 	if resume != nil {
 		initialCwd = resume.cwd
 	}
-	if prResume != nil {
-		initialCwd, err = filepath.EvalSymlinks(initialCwd)
-		if err != nil {
-			return 1, err
-		}
-		prResume.CWD = initialCwd
+	if location != nil {
+		initialCwd = location.cwd
 	}
 	builtinFlags := make([]string, 0, len(args))
 	restartArgs, profile, cwd, restartArgsErr := restartArguments(args, initialCwd, &builtinFlags)
-	if prResume != nil && restartArgsErr != nil {
+	if location != nil && restartArgsErr != nil {
 		return 1, fmt.Errorf("cannot prepare PR resume: %w", restartArgsErr)
 	}
 	if err := ensureWorkingDirectory(cwd); err != nil {
@@ -185,9 +173,14 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 	if restartArgs == nil {
 		restartArgs = []string{}
 	}
-	scope, err := protocol.GetScope(profile, cwd)
-	if err != nil {
-		return 0, err
+	var scope protocol.Scope
+	if location != nil {
+		scope = location.scope
+	} else {
+		scope, err = protocol.GetScope(profile, cwd)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if restoreLock == nil {
 		directories, err := ensureRestoreDirectories(scope)
@@ -233,10 +226,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 	observationPath := filepath.Join(launchDir, restartObservationFilename)
 	onlinePath := filepath.Join(launchDir, restartOnlineFilename)
 	exitIntentPath := filepath.Join(launchDir, restartExitIntentFilename)
-	executable := os.Getenv(ompExecutableEnv)
-	if executable == "" {
-		executable = "omp"
-	}
+	executable := upstreamOMPExecutable()
 	wrapperExecutable, wrapperPathErr := currentWrapperExecutable()
 	nativeMetadata := nativeImageMetadata(wrapperExecutable, nativeVersion, wrapperPathErr)
 	canRestartWrapper := wrapperPathErr == nil && usableExecutable(wrapperExecutable) == nil
@@ -246,8 +236,14 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		restart = &resume.restart
 		resumeFile = resume.sessionFile
 	}
-	baseEnv := os.Environ()
-	if scope.Profile == "default" && os.Getenv("PI_CODING_AGENT_DIR") != "" {
+	var baseEnv []string
+	if location != nil {
+		executable = location.executable
+		baseEnv = location.env
+	} else {
+		baseEnv = os.Environ()
+	}
+	if location == nil && scope.Profile == "default" && os.Getenv("PI_CODING_AGENT_DIR") != "" {
 		baseEnv = replaceEnvironment(baseEnv, map[string]string{
 			"PI_CODING_AGENT_DIR": scope.AgentDir,
 		})
@@ -257,12 +253,8 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		extensionFlag = "--trusted-extension"
 	}
 	var noAutoResumeOverlay string
-	if prResume != nil || fresh {
-		filename := "pr-resume.yml"
-		if fresh {
-			filename = "fresh-launch.yml"
-		}
-		noAutoResumeOverlay, err = writeNoAutoResumeOverlay(launchDir, filename)
+	if fresh {
+		noAutoResumeOverlay, err = writeNoAutoResumeOverlay(launchDir, "fresh-launch.yml", os.Getenv(ompConfigFilesEnv))
 		if err != nil {
 			return 1, err
 		}
@@ -287,7 +279,6 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			CanFreshLaunch:                    restartArgsErr == nil,
 			SupportsInstalledWrapperSelection: true,
 			Native:                            nativeMetadata,
-			PRResume:                          prResume,
 		}
 		if restartArgsErr != nil && restart == nil {
 			launch.RestartError = restartArgsErr.Error()
@@ -336,14 +327,15 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			launchDirectoryEnv: launchDir,
 			launchTokenEnv:     token,
 		}
-		if prResume != nil || fresh {
+		if fresh {
 			childSettings[ompConfigFilesEnv] = noAutoResumeOverlay
 		}
-		childEnv := replaceEnvironment(baseEnv, childSettings)
 		childCWD := initialCwd
 		if resumeFile != "" {
 			childCWD = cwd
 		}
+		childSettings["PWD"] = childCWD
+		childEnv := replaceEnvironment(baseEnv, childSettings)
 		fresh = false
 		child, err := superviseChild(executable, childArgs, childCWD, childEnv, signals, inheritedFiles, emergency)
 		if pendingReplacement.id.OperationID != "" {
@@ -388,10 +380,6 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		}
 		if child.emergency == nil && (child.signal != 0 || child.code != 0) {
 			return child.code, nil
-		}
-		if prResume != nil {
-			prResumeError = readPRResumeResult(launchDir, token)
-			prResume = nil
 		}
 		if restartArgsErr != nil {
 			observer.observe("handoff-invalid", "restart-arguments", &child.code, 0)
@@ -505,7 +493,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 				observer.observe("replacement-failed", "wrapper-unavailable", nil, 0)
 				return 1, fmt.Errorf("cannot restart the native wrapper: installed executable is unavailable or unusable: %s", wrapperExecutable)
 			}
-			if err := execWrapperReplacement(launchDir, wrapperExecutable, scope, restartArgs, cwd, resumeFile, restart, restoreID, restoreLock, handoff.NativeTarget, prResumeError != nil); err != nil {
+			if err := execWrapperReplacement(launchDir, wrapperExecutable, scope, restartArgs, cwd, resumeFile, restart, restoreID, restoreLock, handoff.NativeTarget, baseEnv); err != nil {
 				observer.observe("replacement-failed", "wrapper-exec", nil, 0)
 				return 1, err
 			}
@@ -516,11 +504,15 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 	}
 }
 
-func runPassthrough(args []string) (int, error) {
-	executable := os.Getenv(ompExecutableEnv)
-	if executable == "" {
-		executable = "omp"
+func upstreamOMPExecutable() string {
+	if executable := os.Getenv(ompExecutableEnv); executable != "" {
+		return executable
 	}
+	return "omp"
+}
+
+func runPassthrough(args []string) (int, error) {
+	executable := upstreamOMPExecutable()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
@@ -581,6 +573,16 @@ func fileIsTerminal(file *os.File) bool {
 	var state syscall.Termios
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&state)))
 	return errno == 0
+}
+
+func requireLaunchAdapter(extensionPath string) error {
+	if !filepath.IsAbs(extensionPath) {
+		return fmt.Errorf("extension path must be absolute: %s", extensionPath)
+	}
+	if _, err := os.Stat(extensionPath); err != nil {
+		return fmt.Errorf("cannot access OMP instance-control adapter %s: %w", extensionPath, err)
+	}
+	return nil
 }
 
 func ensureWorkingDirectory(cwd string) error {

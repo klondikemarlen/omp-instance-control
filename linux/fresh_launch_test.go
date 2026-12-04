@@ -288,10 +288,9 @@ func TestFreshLaunchOverlayDisablesAutoResumeAfterInheritedConfig(t *testing.T) 
 	if err := os.WriteFile(existing, []byte("autoResume: true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(ompConfigFilesEnv, existing)
 
 	// Act
-	overlays, err := writeNoAutoResumeOverlay(launch, "fresh-launch.yml")
+	overlays, err := writeNoAutoResumeOverlay(launch, "fresh-launch.yml", existing)
 
 	// Assert
 	if err != nil {

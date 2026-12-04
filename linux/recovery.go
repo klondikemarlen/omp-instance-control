@@ -406,7 +406,7 @@ func ExportRecoveryCommands(scope protocol.Scope, sessions []protocol.RecoverySe
 }
 
 func recoveryExportEnvironment(scope protocol.Scope) (string, error) {
-	home, configDir, err := restoreConfigEnvironment(scope.ConfigRoot)
+	home, configDir, err := scopeConfigEnvironment(scope.ConfigRoot)
 	if err != nil {
 		return "", err
 	}
