@@ -17,8 +17,8 @@ const resumeHelp = `Usage: ` + resumeUsage + `
 
 Pass a session ID or ID prefix directly to native OMP resume.
 A GitHub pull request URL must be https://github.com/OWNER/REPO/pull/N.
-Look up PR conversations across directories in the selected profile. If
-several match, choose one in an interactive terminal or cancel.
+For a PR URL, headless OMP uses the selected profile's configured model to
+assess excerpts from saved conversations. If several match, choose or cancel.
 Both inputs launch OMP in the current directory. OMP handles ownership,
 continuations, and forks as usual.
 `

@@ -102,7 +102,7 @@ func TestPRResumeChoiceShowsExactIDAndWorkEvidence(t *testing.T) {
 	related := prSessionCandidate{
 		SessionID: "different-019abcde-0192-7410-af2d-44ea96a1ba04",
 		CWD:       "/tmp/second-worktree",
-		Evidence:  "Session reported pushing changes to this pull request",
+		Evidence:  "Reviewed this pull request",
 		UpdatedAt: "2026-12-02T08:42:01.123Z",
 	}
 	var output bytes.Buffer
@@ -145,10 +145,11 @@ func prepareFakePRLookup(t *testing.T, root, profile string, candidates []prSess
 	}
 	finder := filepath.Join(root, "linux", "find-pr-sessions.js")
 	node := "#!/bin/sh\n" +
-		"test \"$#\" -eq 4 && test \"$1\" = " + shellQuote(finder) +
+		"test \"$#\" -eq 5 && test \"$1\" = " + shellQuote(finder) +
 		" && test \"$2\" = " + shellQuote(scope.AgentDir) +
 		" && test \"$3\" = " + shellQuote(scope.ID) +
-		" && test \"$4\" = " + shellQuote(testPRResumeURL) + " || exit 9\n" +
+		" && test \"$4\" = " + shellQuote(testPRResumeURL) +
+		" && test \"$5\" = " + shellQuote(scope.Profile) + " || exit 9\n" +
 		"printf '%s\\n' " + shellQuote(string(output)) + "\n"
 	if err := os.WriteFile(filepath.Join(root, "node"), []byte(node), 0700); err != nil {
 		t.Fatal(err)

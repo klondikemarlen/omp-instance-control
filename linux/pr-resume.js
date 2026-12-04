@@ -17,16 +17,17 @@ const INITIAL_READ_BYTES = 4 * 1024
 const RECORD_BYTES = 512 * 1024
 const TRANSFER_MARKER = Buffer.from('"session-transfer"')
 const ASSISTANT_ROLE = Buffer.from('"assistant"')
+const USER_ROLE = Buffer.from('"user"')
 const GITHUB_CLI = Buffer.from("gh")
-const GITHUB_URL = Buffer.from("https://github.com/")
 const OPAQUE_TRANSFER = Symbol("oversized transfer record")
 const TITLE_SLOT_BYTES = 256
 const CREATE_EVIDENCE = "Created this pull request"
-const PUSH_REPORT_EVIDENCE = "Session reported pushing changes to this pull request"
-const PUSH_REPORT_PREFIX =
-  /^ {0,3}(?:[-*][ \t]+)?(?:I )?pushed (?:(?:a |the )?(?:commit|changes|fix|update)(?: `[a-f0-9]{7,64}`)?|`[a-f0-9]{7,64}`) to /i
-const PR_REPORT_LINK =
-  /^(?:\[[^\]]+\]\((https:\/\/github\.com\/[^)\s]+)\)|<?(https:\/\/github\.com\/[^<>\s]+)>?)/
+const SNIPPET_CHARACTERS = 560
+const REFERENCE_WINDOWS = 4
+const GITHUB_REFERENCE =
+  /https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/(?:pull|issues)\/([1-9]\d*)(?![\w-])/gi
+const QUALIFIED_REFERENCE = /(?<![\w./-])([\w-]+\/[\w.-]+)#([1-9]\d*)(?![\w-])/gi
+const NATIVE_SESSION_ID = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/
 
 export async function findResumeCandidates(scope, url, cwd = process.cwd()) {
   const lookup = createLookup(scope, url)
@@ -123,9 +124,12 @@ function createLookup(scope, url) {
     return null
   }
 
+  const [, owner, repo, number] = PR_URL.exec(canonicalURL)
   return {
     sessionsRoot: path.join(scope.agentDir, "sessions"),
     url: canonicalURL,
+    repository: `${owner}/${repo}`,
+    number,
   }
 }
 
@@ -238,6 +242,7 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
   if (!match || match[0] !== name) return null
 
   const sessionId = match[1]
+  if (lookup.headless && !NATIVE_SESSION_ID.test(sessionId)) return null
 
   const sessionFile = path.join(lookup.sessionsRoot, bucket, name)
   let transcript
@@ -270,14 +275,13 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
 
     if (
       (lookup.cwd !== undefined && header.cwd !== lookup.cwd) ||
-      header.parentSession ||
-      header.continuationOf
+      (!lookup.headless && (header.parentSession || header.continuationOf))
     ) {
       return null
     }
 
-    const evidence = await findEvidence(lines, lookup, header)
-    if (!evidence) {
+    const matchEvidence = await findEvidence(lines, lookup, header)
+    if (!matchEvidence) {
       return null
     }
 
@@ -293,7 +297,7 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
       sessionId,
       sessionFile,
       cwd: header.cwd,
-      evidence,
+      ...matchEvidence,
       updatedAt: info.mtime.toISOString(),
     }
   } catch (error) {
@@ -386,7 +390,9 @@ async function* readLines(file, size) {
   if (carried > 0 && !oversized) yield record.subarray(0, carried)
 }
 
-async function findEvidence(lines, { url, headless }, header) {
+async function findEvidence(lines, lookup, header) {
+  const { url, headless } = lookup
+  const conversation = headless ? collectConversationEvidence(lookup, header.cwd) : null
   const isLegacy = header.version === undefined || header.version === 1
   let evidence = null
   let latestTransfer
@@ -400,15 +406,15 @@ async function findEvidence(lines, { url, headless }, header) {
     }
 
     const mayBeTransfer = line?.includes(TRANSFER_MARKER)
-    const mayReportPush = headless && !evidence && line?.includes(GITHUB_URL)
     if (!mayBeTransfer) {
-      if (evidence === CREATE_EVIDENCE) {
-        continue
-      }
+      if (!conversation && evidence === CREATE_EVIDENCE) continue
 
+      const mayBeConversation =
+        conversation && (line?.includes(USER_ROLE) || line?.includes(ASSISTANT_ROLE))
       if (
         calls.size === 0 &&
-        (!line?.includes(ASSISTANT_ROLE) || (!line.includes(GITHUB_CLI) && !mayReportPush))
+        !mayBeConversation &&
+        (!line?.includes(ASSISTANT_ROLE) || !line.includes(GITHUB_CLI))
       ) {
         continue
       }
@@ -430,11 +436,16 @@ async function findEvidence(lines, { url, headless }, header) {
 
       if (transfer) latestTransfer = transfer
     }
-    if (evidence === CREATE_EVIDENCE || entry.type !== "message") {
+    if (entry.type !== "message") {
       continue
     }
 
     const message = entry.message
+    if (message?.role === "user" || message?.role === "assistant") {
+      conversation?.observe(message)
+    }
+    if (evidence === CREATE_EVIDENCE) continue
+
     if (message?.role === "assistant") {
       calls.clear()
       assistantEntryId = entry.id
@@ -445,9 +456,6 @@ async function findEvidence(lines, { url, headless }, header) {
 
       if (!Array.isArray(message.content) || ["aborted", "error"].includes(message.stopReason)) {
         continue
-      }
-      if (mayReportPush && hasReportedPRPush(message.content, url)) {
-        evidence = PUSH_REPORT_EVIDENCE
       }
 
       for (const block of message.content) {
@@ -481,45 +489,128 @@ async function findEvidence(lines, { url, headless }, header) {
       calls.clear()
     }
   }
-  return latestTransfer === "departed" || latestTransfer === "forked" ? null : evidence
+  if (latestTransfer === "departed" || latestTransfer === "forked") return null
+  if (!conversation) return evidence ? { evidence } : null
+
+  const snippets = conversation.finish()
+  if (evidence === CREATE_EVIDENCE) {
+    snippets.push(`Journal: a successful gh pr create result returned ${url}.`)
+  } else if (snippets.length && conversation.inTargetWorktree) {
+    snippets.unshift(
+      `Journal: checkout path identifies worktree #${lookup.number} in ${lookup.repository}.`
+    )
+  }
+  return snippets.length ? { snippets } : null
 }
 
-// Treat a direct assistant status statement as a report, not as proof of a
-// push. URLs elsewhere in the transcript and quoted examples do not qualify.
-function hasReportedPRPush(content, url) {
-  for (const block of content) {
-    if (block?.type !== "text" || typeof block.text !== "string") continue
+function collectConversationEvidence({ repository, number }, cwd) {
+  const escapedRepo = repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const hasRepositoryCwd = new RegExp(`/${escapedRepo}(?:-worktrees/|/|$)`, "i").test(cwd)
+  const worktreeReference = new RegExp(
+    `(?<![\\w.-])${escapedRepo}-worktrees/(?:issue[-_]|pr[-_])?${number}(?![\\w])`,
+    "i"
+  )
+  const inTargetWorktree = worktreeReference.test(cwd)
+  const scopedReference = new RegExp(
+    `(?:#${number}(?![\\w-])|\\b(?:issue|pr|pull request)[ #/_-]+${number}(?![\\w]))`,
+    "i"
+  )
+  const windows = []
+  let previous
+  let pendingWindow
 
-    let fence
-    for (const line of block.text.split(/\r?\n/)) {
-      const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
-      if (delimiter) {
-        if (!fence) {
-          fence = delimiter[1]
-        } else if (
-          fence[0] === delimiter[1][0] &&
-          fence.length <= delimiter[1].length &&
-          delimiter[2].trim() === ""
-        ) {
-          fence = undefined
-        }
-        continue
+  const findReference = (text) =>
+    referenceOffset(text, repository, number, worktreeReference, scopedReference, hasRepositoryCwd)
+
+  return {
+    inTargetWorktree,
+    observe(message) {
+      if (message.role === "assistant" && ["aborted", "error"].includes(message.stopReason)) return
+
+      const isUserTurn = message.role === "user"
+      if (isUserTurn) {
+        previous = undefined
+        pendingWindow = undefined
       }
-      if (fence) continue
 
-      const prefix = PUSH_REPORT_PREFIX.exec(line)
-      if (!prefix) continue
+      const current = conversationExcerpt(message, findReference)
+      if (!current) return
 
-      const destination = line.slice(prefix[0].length)
-      const link = PR_REPORT_LINK.exec(destination)
-      if (!link || destination[link[0].length] === "?") continue
+      if (pendingWindow) {
+        pendingWindow.after = current.snippet
+        pendingWindow = undefined
+      }
 
-      const reportedURL = link[1] ?? link[2].replace(/[.,!:;]+$/, "")
-      const prURL = reportedURL.replace(/\/(?:files|commits|checks)$/, "")
-      if (normalizePRResumeURL(prURL) === url) return true
+      if (current.hasReference || (inTargetWorktree && !current.hasConflictingReference)) {
+        // Keep the first anchor and the most recent windows, not every repeat.
+        if (windows.length === REFERENCE_WINDOWS) windows.splice(1, 1)
+        pendingWindow = { before: previous, anchor: current.snippet }
+        windows.push(pendingWindow)
+      }
+      previous = current.snippet
+    },
+    finish() {
+      const snippets = windows.flatMap(({ before, anchor, after }) => [before, anchor, after])
+      return [...new Set(snippets.filter(Boolean))]
+    },
+  }
+}
+
+function referenceOffset(
+  text,
+  repository,
+  number,
+  worktreeReference,
+  scopedReference,
+  hasRepositoryCwd
+) {
+  let hasQualifiedReference = false
+  for (const pattern of [GITHUB_REFERENCE, QUALIFIED_REFERENCE]) {
+    for (const match of text.matchAll(pattern)) {
+      if (match[1].toLowerCase() === repository && match[2] === number) return match.index
+      hasQualifiedReference = true
     }
   }
-  return false
+  // An explicitly different repository or number takes precedence over a bare
+  // reference interpreted from the session's checkout path.
+  if (hasQualifiedReference) return null
+
+  const worktree = worktreeReference.exec(text)
+  if (worktree) return worktree.index
+
+  return hasRepositoryCwd ? (scopedReference.exec(text)?.index ?? -1) : -1
+}
+
+function conversationExcerpt(message, findReference) {
+  let excerpt
+  if (typeof message.content === "string") {
+    excerpt = textExcerpt(message.role, message.content, findReference)
+  } else if (Array.isArray(message.content)) {
+    for (const block of message.content) {
+      if (block?.type !== "text" || typeof block.text !== "string") continue
+
+      const candidate = textExcerpt(message.role, block.text, findReference)
+      if (candidate?.hasReference) return candidate
+      excerpt ??= candidate
+    }
+  }
+  return excerpt
+}
+
+function textExcerpt(role, text, findReference) {
+  const reference = findReference(text)
+  const prefix = role === "user" ? "User: " : "Assistant: "
+  const start = Math.max(0, (reference ?? -1) - 160)
+  const end = start + SNIPPET_CHARACTERS - prefix.length - 2
+  const excerpt = text.slice(start, end).trim()
+  if (!excerpt) return
+
+  const snippet = `${prefix}${start ? "…" : ""}${excerpt}${end < text.length ? "…" : ""}`
+  return {
+    hasReference: reference !== null && reference >= 0,
+    hasConflictingReference: reference === null,
+    snippet,
+  }
 }
 
 // Mirror the structured markers in OMP's session/session-transfer.ts. A stale
