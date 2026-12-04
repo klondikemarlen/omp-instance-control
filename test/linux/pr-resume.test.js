@@ -337,6 +337,11 @@ test("headless lookup returns complete session identities from sibling worktrees
     createdJournal,
     jsonl(sessionHeader("creator", cwd), push, creationCall(), creationResult())
   )
+  await chmod(path.dirname(bucket), 0o775)
+  await chmod(bucket, 0o775)
+  await chmod(worktreeBucket, 0o775)
+  await chmod(relatedJournal, 0o664)
+  await chmod(createdJournal, 0o664)
   const relatedActivity = new Date("2026-11-25T01:00:00.000Z")
   const createdActivity = new Date(timestamp)
   await utimes(relatedJournal, relatedActivity, relatedActivity)
@@ -347,7 +352,7 @@ test("headless lookup returns complete session identities from sibling worktrees
     cwd: root,
     encoding: "utf8",
   })
-  const interactiveMatches = await findResumeCandidates(scope, prURL, worktreeCwd)
+  const interactiveMatches = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
   assert.equal(result.status, 0, result.stderr)
@@ -368,6 +373,51 @@ test("headless lookup returns complete session identities from sibling worktrees
     },
   ])
   assert.deepEqual(interactiveMatches, [])
+})
+
+test("headless lookup rejects a group-writable journal without a private agent directory", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  const sessionFile = path.join(bucket, filename("group-writable"))
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader("group-writable", cwd), creationCall(), creationResult())
+  )
+  await chmod(scope.agentDir, 0o750)
+  await chmod(sessionFile, 0o664)
+
+  // Act
+  const candidates = await findPRSessions(scope, prURL)
+
+  // Assert
+  assert.deepEqual(candidates, [])
+})
+
+test("headless lookup rejects world-writable descendants even inside a private agent directory", async (t) => {
+  // Arrange
+  const { bucket, cwd, scope } = await createFixture(t)
+  const sessionFile = path.join(bucket, filename("world-writable"))
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader("world-writable", cwd), creationCall(), creationResult())
+  )
+  const modeCases = [
+    ["sessions directory", path.dirname(bucket), 0o775, 0o777],
+    ["worktree bucket", bucket, 0o775, 0o777],
+    ["journal", sessionFile, 0o664, 0o666],
+  ]
+
+  for (const [label, target, acceptedMode, rejectedMode] of modeCases) {
+    await t.test(label, async () => {
+      // Act
+      await chmod(target, rejectedMode)
+      const candidates = await findPRSessions(scope, prURL)
+
+      // Assert
+      assert.deepEqual(candidates, [])
+      await chmod(target, acceptedMode)
+    })
+  }
 })
 
 test("headless lookup excludes read-only PR lookups and indirect or nonmatching push reports", async (t) => {

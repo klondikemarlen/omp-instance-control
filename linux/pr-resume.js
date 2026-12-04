@@ -9,6 +9,8 @@ const SESSION_FILE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_([a-zA-Z0-9_-]
 const SESSION_BUCKET = /^(?:-.*|(?:home|tmp|abs)-.+-[a-f0-9]{64})$/
 const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY
 const TRANSCRIPT_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+const GROUP_OR_WORLD_WRITE = 0o022
+const WORLD_WRITE = 0o002
 const UNAVAILABLE_PATH = new Set(["EACCES", "ENOENT", "ENOTDIR", "ELOOP", "EPERM", "ESTALE"])
 const HEADER_BYTES = 64 * 1024
 const INITIAL_READ_BYTES = 4 * 1024
@@ -39,24 +41,30 @@ export async function findPRSessions(scope, url) {
     throw new Error("Expected an OMP profile and a qualified GitHub pull request URL.")
   }
 
-  return findSavedSessions({ ...lookup, includePushReports: true })
+  return findSavedSessions({ ...lookup, headless: true })
 }
 
 async function findSavedSessions(lookup) {
-  const candidates = await withSessionsDirectory(lookup, async (sessions) => {
+  const candidates = await withSessionsDirectory(lookup, async (sessions, forbiddenWriteBits) => {
     const matches = []
     for await (const bucket of directoryEntries(sessions)) {
       if (!bucket.isDirectory() || !isSessionBucket(bucket.name)) {
         continue
       }
 
-      await withBucket(sessions, bucket.name, async (directory) => {
+      await withBucket(sessions, bucket.name, forbiddenWriteBits, async (directory) => {
         for await (const file of directoryEntries(directory)) {
           if (!file.isFile()) {
             continue
           }
 
-          const candidate = await inspectTranscript(lookup, directory, bucket.name, file.name)
+          const candidate = await inspectTranscript(
+            lookup,
+            directory,
+            bucket.name,
+            file.name,
+            forbiddenWriteBits
+          )
           if (candidate) matches.push(candidate)
         }
       })
@@ -84,9 +92,9 @@ export async function revalidateResumeCandidate(scope, url, candidate, cwd) {
     return null
   }
 
-  const refreshed = await withSessionsDirectory(lookup, (sessions) =>
-    withBucket(sessions, bucket, (directory) =>
-      inspectTranscript({ ...lookup, cwd }, directory, bucket, file)
+  const refreshed = await withSessionsDirectory(lookup, (sessions, forbiddenWriteBits) =>
+    withBucket(sessions, bucket, forbiddenWriteBits, (directory) =>
+      inspectTranscript({ ...lookup, cwd }, directory, bucket, file, forbiddenWriteBits)
     )
   )
   if (
@@ -151,10 +159,11 @@ function descriptorPath(directory, name = "") {
   return `/proc/self/fd/${directory.fd}/${name}`
 }
 
-async function withSessionsDirectory({ sessionsRoot }, visit) {
+async function withSessionsDirectory({ sessionsRoot, headless }, visit) {
   const agentDir = path.dirname(sessionsRoot)
   const components = sessionsRoot.slice(1).split(path.sep)
   const uid = process.getuid()
+  let forbiddenWriteBits = GROUP_OR_WORLD_WRITE
   let directory
   try {
     directory = await open("/", DIRECTORY_FLAGS)
@@ -167,7 +176,7 @@ async function withSessionsDirectory({ sessionsRoot }, visit) {
       const info = await directory.stat()
       const stickyTmp = current === "/tmp" && info.uid === 0 && (info.mode & 0o1000) !== 0
       const owned = info.uid === uid
-      const writableByOthers = (info.mode & 0o022) !== 0
+      const writableByOthers = (info.mode & forbiddenWriteBits) !== 0
       if ((!owned && info.uid !== 0) || (writableByOthers && !stickyTmp)) {
         return null
       }
@@ -175,8 +184,14 @@ async function withSessionsDirectory({ sessionsRoot }, visit) {
       if ((current === sessionsRoot || current === agentDir) && !owned) {
         return null
       }
+
+      // A private agent directory prevents other group members from reaching
+      // OMP's group-writable journals. Apply this only to headless discovery.
+      if (current === agentDir && headless && (info.mode & 0o777) === 0o700) {
+        forbiddenWriteBits = WORLD_WRITE
+      }
     }
-    return await visit(directory)
+    return await visit(directory, forbiddenWriteBits)
   } catch (error) {
     return unavailablePath(error)
   } finally {
@@ -184,12 +199,12 @@ async function withSessionsDirectory({ sessionsRoot }, visit) {
   }
 }
 
-async function withBucket(parent, name, visit) {
+async function withBucket(parent, name, forbiddenWriteBits, visit) {
   let directory
   try {
     directory = await open(descriptorPath(parent, name), DIRECTORY_FLAGS)
     const info = await directory.stat()
-    if (info.uid !== process.getuid() || (info.mode & 0o022) !== 0) {
+    if (info.uid !== process.getuid() || (info.mode & forbiddenWriteBits) !== 0) {
       return null
     }
 
@@ -214,7 +229,7 @@ function unavailablePath(error) {
   throw new Error("Could not read saved OMP sessions in this profile.", { cause: error })
 }
 
-async function inspectTranscript(lookup, directory, bucket, name) {
+async function inspectTranscript(lookup, directory, bucket, name, forbiddenWriteBits) {
   const match = SESSION_FILE.exec(name)
   if (!match || match[0] !== name) return null
 
@@ -226,7 +241,7 @@ async function inspectTranscript(lookup, directory, bucket, name) {
     transcript = await open(descriptorPath(directory, name), TRANSCRIPT_FLAGS)
     const info = await transcript.stat()
     const hasOwnerAccess = (info.mode & 0o600) === 0o600
-    const writableByOthers = (info.mode & 0o022) !== 0
+    const writableByOthers = (info.mode & forbiddenWriteBits) !== 0
     if (
       !info.isFile() ||
       info.uid !== process.getuid() ||
@@ -367,7 +382,7 @@ async function* readLines(file, size) {
   if (carried > 0 && !oversized) yield record.subarray(0, carried)
 }
 
-async function findEvidence(lines, { url, includePushReports }, header) {
+async function findEvidence(lines, { url, headless }, header) {
   const isLegacy = header.version === undefined || header.version === 1
   let evidence = null
   let latestTransfer
@@ -381,7 +396,7 @@ async function findEvidence(lines, { url, includePushReports }, header) {
     }
 
     const mayBeTransfer = line?.includes(TRANSFER_MARKER)
-    const mayReportPush = includePushReports && !evidence && line?.includes(GITHUB_URL)
+    const mayReportPush = headless && !evidence && line?.includes(GITHUB_URL)
     if (!mayBeTransfer) {
       if (evidence === CREATE_EVIDENCE) {
         continue
