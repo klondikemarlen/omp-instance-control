@@ -10,7 +10,7 @@ OMP owns settlement, transcript persistence, and graceful teardown. The native G
 - An interactive terminal for participating sessions; a persisted session for restart/resume.
 - Controlled restart requires OMP's public session and graceful-shutdown APIs. Queue settlement is verified on OMP 18.13.3; the adapter does not duplicate OMP's idle predicate. The read-only private flag-metadata boundary is documented below.
 
-The `ompi` executable is statically linked and does not require Node.js. OMP loads the shipped JavaScript adapter using its own runtime. macOS and Windows are not supported. Resource-only reload and automatic package installation are not implemented.
+The `ompi` executable is statically linked. Only shell PR lookup needs Node.js 22 or newer on `PATH`. OMP loads the shipped JavaScript adapter using its own runtime. macOS and Windows are not supported. Resource-only reload and automatic package installation are not implemented.
 
 ## Installation
 
@@ -63,6 +63,10 @@ ompi plugin list
 ```
 
 Standard help/version, subcommands, and noninteractive modes retain OMP behavior. `ompi --version` reports the installed OMP version; `ompi control version` reports the wrapper version. Only the first argument `control` selects wrapper commands; names such as `restore` and `instances` outside that namespace pass through to OMP. Interactive launch loads the adapter unless extensions are explicitly disabled.
+
+To continue work on a GitHub pull request, run `ompi control resume https://github.com/OWNER/REPO/pull/N` from a shell. Lookup runs locally across saved directories in the selected profile before OMP opens. Each match shows its full session ID, directory, and why it matched: recorded PR creation or the assistant reporting a push to that PR. A URL mention alone does not qualify. Choose a match to launch in its recorded directory; cancel to stay at the shell.
+
+The shell command checks for a live owner, then gives the transcript to native OMP `--resume`. OMP can follow a newer continuation or fork if ownership changes after the check. If you need the exact original, use `/ompi resume PR_URL` inside a saved managed conversation in the original directory; that command requires creation evidence and guards the original during the switch.
 
 From another terminal:
 

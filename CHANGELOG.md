@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.1.0 - 2026-12-03
+
+- `ompi control resume PR_URL` finds saved conversations across worktrees in the selected profile before starting OMP. Choose a match in the shell to use native OMP resume in its recorded directory; there is no slash command to submit.
+
 ## 5.0.1 - 2026-12-03
 
 - Restart progress counts confirmed explicit exits separately from restarted and pending targets. A missing endpoint alone still leaves the restart pending.
