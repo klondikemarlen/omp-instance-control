@@ -64,9 +64,9 @@ ompi plugin list
 
 Standard help/version, subcommands, and noninteractive modes retain OMP behavior. `ompi --version` reports the installed OMP version; `ompi control version` reports the wrapper version. Only the first argument `control` selects wrapper commands; names such as `restore` and `instances` outside that namespace pass through to OMP. Interactive launch loads the adapter unless extensions are explicitly disabled.
 
-To continue work on a GitHub pull request, run `ompi control resume https://github.com/OWNER/REPO/pull/N` from a shell. Lookup runs locally across saved directories in the selected profile before OMP opens. Each match shows its full session ID, directory, and why it matched: recorded PR creation or the assistant reporting a push to that PR. A URL mention alone does not qualify. Choose a match to launch in its recorded directory; cancel to stay at the shell.
+`ompi control resume SESSION_ID` is a shortcut for `ompi --resume SESSION_ID`. If you have a PR instead, run `ompi control resume https://github.com/OWNER/REPO/pull/N`. It looks for the session ID locally across worktrees in the selected profile. One match resumes immediately; if several match, choose one or cancel. A PR creation or a reported push can identify a session; a URL mention alone does not.
 
-The shell command checks for a live owner, then gives the transcript to native OMP `--resume`. OMP can follow a newer continuation or fork if ownership changes after the check. If you need the exact original, use `/ompi resume PR_URL` inside a saved managed conversation in the original directory; that command requires creation evidence and guards the original during the switch.
+Both inputs use native OMP resume by ID from the invoking shell. OMP handles directory changes, ownership, continuations, and forks as usual. The separate `/ompi resume PR_URL` command inside a saved managed conversation still guards the original session during its switch.
 
 From another terminal:
 

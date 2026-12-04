@@ -2,7 +2,7 @@
 
 ## 5.1.0 - 2026-12-03
 
-- `ompi control resume PR_URL` finds saved conversations across worktrees in the selected profile before starting OMP. Choose a match in the shell to use native OMP resume in its recorded directory; there is no slash command to submit.
+- `ompi control resume` accepts a session ID or GitHub PR URL. A PR lookup searches across worktrees and asks for a choice only when several sessions match. Both inputs use ordinary OMP resume by ID.
 
 ## 5.0.1 - 2026-12-03
 
