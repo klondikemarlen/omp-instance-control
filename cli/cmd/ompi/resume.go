@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"unicode"
 
 	"github.com/klondikemarlen/omp-instance-control/linux"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
@@ -60,14 +62,16 @@ func runResume(args []string) (int, error) {
 	extensionPath := resolveExtension(executable)
 	sessionID := target
 	if urlError == nil {
-		sessionID, err = linux.FindPullRequestSession(url, *profile, extensionPath)
+		session, err := linux.FindPullRequestSession(url, *profile, extensionPath)
 		if err != nil {
 			return 1, err
 		}
-		if sessionID == "" {
+		if session.SessionID == "" {
 			fmt.Fprintln(os.Stderr, "PR resume cancelled; no conversation was opened.")
 			return 0, nil
 		}
+		sessionID = session.SessionID
+		fmt.Fprintln(os.Stderr, "Resuming "+prResumeLabel(session))
 	}
 
 	var nativeArgs []string
@@ -77,4 +81,17 @@ func runResume(args []string) (int, error) {
 		nativeArgs = []string{"-r", sessionID}
 	}
 	return linux.Launch(nativeArgs, extensionPath, version)
+}
+
+func prResumeLabel(session linux.PRSession) string {
+	title := strings.TrimSpace(strings.Map(func(character rune) rune {
+		if !unicode.IsGraphic(character) {
+			return ' '
+		}
+		return character
+	}, session.Title))
+	if title == "" {
+		return session.SessionID
+	}
+	return title
 }

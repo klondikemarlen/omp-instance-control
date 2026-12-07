@@ -371,26 +371,37 @@ test("when sibling worktrees contain PR work, archive search returns their ident
   const interactiveMatches = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
-  assert.deepEqual(candidates, [
-    {
-      sessionId: relatedID,
-      sessionFile: relatedJournal,
-      cwd: worktreeCwd,
-      updatedAt: relatedActivity.toISOString(),
-      snippets: [
-        "Journal: checkout path identifies worktree #42 in example/project.",
-        "User: Check whether the patch handles expired leases.",
-        "Assistant: Reviewed the lease handling and found an uncovered race. Private review detail.",
-      ],
-    },
-    {
-      sessionId: "creator",
-      sessionFile: createdJournal,
-      cwd,
-      updatedAt: createdActivity.toISOString(),
-      snippets: [`Journal: a successful gh pr create result returned ${prURL}.`],
-    },
-  ])
+  assert.deepEqual(
+    candidates.sort((left, right) => left.sessionId.localeCompare(right.sessionId)),
+    [
+      {
+        sessionId: relatedID,
+        sessionFile: relatedJournal,
+        cwd: worktreeCwd,
+        updatedAt: relatedActivity.toISOString(),
+        excerpts: [
+          {
+            text: "Journal: checkout path identifies worktree #42 in example/project.",
+            timestamp: null,
+          },
+          { text: "User: Check whether the patch handles expired leases.", timestamp },
+          {
+            text: "Assistant: Reviewed the lease handling and found an uncovered race. Private review detail.",
+            timestamp,
+          },
+        ],
+      },
+      {
+        sessionId: "creator",
+        sessionFile: createdJournal,
+        cwd,
+        updatedAt: createdActivity.toISOString(),
+        excerpts: [
+          { text: `Journal: a successful gh pr create result returned ${prURL}.`, timestamp },
+        ],
+      },
+    ]
+  )
   assert.deepEqual(interactiveMatches, [])
 })
 
@@ -519,13 +530,16 @@ test("when a conversation references the target PR, lookup includes adjacent wor
 
   // Assert
   assert.deepEqual(
-    Object.fromEntries(candidates.map(({ sessionId, snippets }) => [sessionId, snippets])),
+    Object.fromEntries(candidates.map(({ sessionId, excerpts }) => [sessionId, excerpts])),
     Object.fromEntries(
       references.map(([, request], index) => [
         `conversation-${index}`,
         [
-          `User: ${request}`,
-          "Assistant: Review reproduced the lease race; the retry path bypasses expiry.",
+          { text: `User: ${request}`, timestamp },
+          {
+            text: "Assistant: Review reproduced the lease race; the retry path bypasses expiry.",
+            timestamp,
+          },
         ],
       ])
     )
@@ -553,10 +567,13 @@ test("when PR work appears late in a large journal, lookup returns bounded excer
 
   // Assert
   assert.equal(candidate.sessionId, "large-session")
-  assert.equal(candidate.snippets.length, 2)
-  assert.ok(candidate.snippets[0].includes(`Review ${prURL} for the lease race.`))
-  assert.ok(candidate.snippets[0].length <= 560)
-  assert.equal(candidate.snippets[1], "Assistant: Found and fixed the expiry race.")
+  assert.equal(candidate.excerpts.length, 2)
+  assert.ok(candidate.excerpts[0].text.includes(`Review ${prURL} for the lease race.`))
+  assert.ok(candidate.excerpts[0].text.length <= 560)
+  assert.deepEqual(candidate.excerpts[1], {
+    text: "Assistant: Found and fixed the expiry race.",
+    timestamp,
+  })
 })
 
 test("when forks and continuations have native session identities, only shell lookup accepts them", async (t) => {
@@ -771,7 +788,7 @@ test("when a resume URL is provided, only a qualified GitHub PR is accepted", ()
   assert.deepEqual(normalized, [prURL, prURL, null, null, null, null, null])
 })
 
-test("when one saved title matches the exact PR and origin, preflight returns its UUID unless ambiguous", async (t) => {
+test("when one saved title matches the exact PR and origin, preflight returns its UUID and local title unless ambiguous", async (t) => {
   // Arrange
   const { bucket, cwd, root, scope } = await createFixture(t)
   const unrelatedCwd = path.join(root, "unrelated", "project")
@@ -827,7 +844,14 @@ test("when one saved title matches the exact PR and origin, preflight returns it
   const duplicateTitle = "PR#42: Fix access after step deletion — wrap"
   await writeFile(
     path.join(bucket, filename(duplicateID)),
-    titledJournal(duplicateTitle, sessionHeader(duplicateID, cwd))
+    titledJournal(
+      duplicateTitle,
+      sessionHeader(duplicateID, cwd),
+      userMessage("Fix the access check after step deletion."),
+      assistantStatus("Changed the access check to resolve the active workflow."),
+      userMessage("Switch to PR #99 and fix a different regression."),
+      assistantStatus("Fixed a different regression.")
+    )
   )
 
   const ambiguousTitleMatch = await findPRSessionByTitle(scope, prURL)
@@ -835,7 +859,7 @@ test("when one saved title matches the exact PR and origin, preflight returns it
 
   // Assert
   assert.equal(preflight.status, 0, preflight.stderr)
-  assert.equal(preflight.stdout, `${matchingID}\n`)
+  assert.deepEqual(JSON.parse(preflight.stdout), { sessionId: matchingID, title: markedTitle })
   assert.equal(ambiguousTitleMatch, null)
   assert.equal(copiedSessionMatch, null)
   assert.deepEqual(
@@ -849,9 +873,13 @@ test("when one saved title matches the exact PR and origin, preflight returns it
       [duplicateID, duplicateTitle],
     ])
   )
+  assert.deepEqual(candidates.find(({ sessionId }) => sessionId === duplicateID).excerpts, [
+    { text: "User: Fix the access check after step deletion.", timestamp },
+    { text: "Assistant: Changed the access check to resolve the active workflow.", timestamp },
+  ])
 })
 
-test("when interactive lookup finds PR work in the selected profile, it shares scoped evidence and hands off only its exact UUID", async (t) => {
+test("when the selected session is untitled, lookup returns its exact ID and a null title", async (t) => {
   // Arrange
   const { bucket, cwd, root, scope } = await createFixture(t)
   const resultFile = path.join(root, "result")
@@ -887,8 +915,8 @@ test("when interactive lookup finds PR work in the selected profile, it shares s
 
   // Assert
   assert.deepEqual(excerpts, [
-    `User: Please fix the expiry race on ${prURL}.`,
-    "Assistant: Fixed the expiry race in the retry path.",
+    { text: `User: Please fix the expiry race on ${prURL}.`, timestamp },
+    { text: "Assistant: Fixed the expiry race in the retry path.", timestamp },
   ])
   assert.deepEqual(
     candidates.map(({ sessionId }) => sessionId),
@@ -902,15 +930,102 @@ test("when interactive lookup finds PR work in the selected profile, it shares s
   }
   await assert.rejects(stat(resultFile), { code: "ENOENT" })
 
-  await runLookupTool(tools, "resume_found_session", { sessionId: matchingID }, ctx)
+  const selection = await runLookupTool(
+    tools,
+    "resume_found_session",
+    { sessionId: matchingID },
+    ctx
+  )
 
-  assert.equal(await resultAtShutdown, `${matchingID}\n`)
+  assert.deepEqual(selection, { sessionId: matchingID, title: null })
+  assert.deepEqual(JSON.parse(await resultAtShutdown), selection)
   assert.equal((await stat(resultFile)).mode & 0o777, 0o600)
   await assert.rejects(
     runLookupTool(tools, "resume_found_session", { sessionId: matchingID }, ctx),
     { code: "EEXIST" }
   )
-  assert.equal(await readFile(resultFile, "utf8"), `${matchingID}\n`)
+  assert.deepEqual(JSON.parse(await readFile(resultFile, "utf8")), selection)
+})
+
+test("when several sessions match, lookup shows dated evidence and returns the chosen title", async (t) => {
+  // Arrange
+  const { bucket, cwd, root, scope } = await createFixture(t)
+  const resultFile = path.join(root, "result")
+  const tools = configureLookup(t, scope.agentDir, resultFile)
+  const ctx = lookupContext(() => {})
+  const title = "PR#42: Fix the expiry race"
+  const implementationTime = "2026-11-26T12:00:00.123Z"
+  const verificationTime = "2026-11-27T12:00:00.123Z"
+  const implementationJournal = path.join(bucket, filename(matchingID))
+  const verificationJournal = path.join(bucket, filename(otherID))
+  await writeFile(
+    implementationJournal,
+    titledJournal(
+      title,
+      sessionHeader(matchingID, cwd),
+      { ...userMessage(`Please fix the expiry race on ${prURL}.`), timestamp: undefined },
+      {
+        ...assistantStatus("Fixed the expiry race in the retry path."),
+        timestamp: implementationTime,
+      }
+    )
+  )
+  await writeFile(
+    verificationJournal,
+    titledJournal(
+      "PR#42: Verify the expiry race fix",
+      sessionHeader(otherID, cwd),
+      {
+        ...userMessage(`Verify the fix on ${prURL}.`),
+        timestamp: "2026-11-31T12:00:00.123Z",
+      },
+      {
+        ...assistantStatus("Reran the regression test; no changes made."),
+        timestamp: verificationTime,
+      },
+      { ...creationResult("Log only"), timestamp: "2026-12-31T12:00:00.123Z" }
+    )
+  )
+  const fileTouch = new Date("2026-12-01T12:00:00.000Z")
+  await utimes(implementationJournal, fileTouch, fileTouch)
+
+  // Act
+  const { candidates } = await runLookupTool(tools, "search_pr_sessions", {}, ctx)
+  const implementation = await runLookupTool(
+    tools,
+    "inspect_pr_session",
+    { sessionId: matchingID },
+    ctx
+  )
+  const verification = await runLookupTool(tools, "inspect_pr_session", { sessionId: otherID }, ctx)
+  const selection = await runLookupTool(
+    tools,
+    "resume_found_session",
+    { sessionId: matchingID },
+    ctx
+  )
+
+  // Assert
+  assert.deepEqual(
+    new Map(candidates.map(({ sessionId, preview }) => [sessionId, preview])),
+    new Map([
+      [matchingID, { text: `User: Please fix the expiry race on ${prURL}.`, timestamp: null }],
+      [otherID, { text: `User: Verify the fix on ${prURL}.`, timestamp: null }],
+    ])
+  )
+  assert.deepEqual(implementation.excerpts, [
+    { text: `User: Please fix the expiry race on ${prURL}.`, timestamp: null },
+    { text: "Assistant: Fixed the expiry race in the retry path.", timestamp: implementationTime },
+  ])
+  assert.deepEqual(verification.excerpts, [
+    { text: `User: Verify the fix on ${prURL}.`, timestamp: null },
+    { text: "Assistant: Reran the regression test; no changes made.", timestamp: verificationTime },
+  ])
+  assert.ok(
+    !JSON.stringify({ candidates, implementation, verification }).includes(fileTouch.toISOString())
+  )
+  assert.deepEqual(selection, { sessionId: matchingID, title })
+  assert.deepEqual(JSON.parse(await readFile(resultFile, "utf8")), selection)
 })
 
 test("when a saved candidate disappears after lookup, the tool refuses handoff and leaves the terminal open", async (t) => {
