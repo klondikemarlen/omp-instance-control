@@ -22,6 +22,10 @@ A user-facing restart selector may be a unique lowercase hexadecimal prefix of t
 
 The shell helper answers “Where was I working on this PR?” rather than “Which chat mentioned it last?” This flow describes the selection policy for 5.4.0; 5.3.0 asks whenever several plausible conversations remain.
 
+Think of `ompi control resume PR_URL` as a macro. If the local title check finds one exact match, it skips the prompt. Otherwise, it opens OMP in the same terminal and submits the search prompt for you. You can watch the search and clarify without starting over: “I meant the session that implemented the fix, not the one that reviewed it.”
+
+`Resuming …` announces the choice. Once the saved conversation opens, your next message goes there, not to the lookup. If lookup exits without a selection, you're back at the shell; press **↑** then **Enter** to retry the same command.
+
 ```mermaid
 flowchart TD
     A["ompi control resume"] --> B{"What did you pass?"}
@@ -36,7 +40,9 @@ flowchart TD
     E -->|Evidence unclear or newest tied| Q["Ask which conversation you meant"]
     Q -->|You choose| S
     Q -->|You leave| X["Open nothing"]
-    E -->|No supported match| X
+    E -->|No supported match| C["Clarify in lookup or leave"]
+    C -->|You give another clue| E
+    C -->|You leave| X
     S --> R
 ```
 
