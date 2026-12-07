@@ -10,7 +10,7 @@ OMP owns settlement, transcript persistence, and graceful teardown. The native G
 - An interactive terminal for participating sessions; a persisted session for restart/resume.
 - Controlled restart requires OMP's public session and graceful-shutdown APIs. Queue settlement is verified on OMP 18.13.3; the adapter does not duplicate OMP's idle predicate. The read-only private flag-metadata boundary is documented below.
 
-The `ompi` executable is statically linked. Only shell PR lookup needs Node.js 22 or newer on `PATH`. OMP loads the shipped JavaScript adapter using its own runtime. macOS and Windows are not supported. Resource-only reload and automatic package installation are not implemented.
+The `ompi` executable is statically linked. OMP loads the shipped JavaScript adapter using its own runtime. Versions 5.1.x and 5.2.x also need Node.js 22 or newer on `PATH` for shell PR lookup. macOS and Windows are not supported. Resource-only reload and automatic package installation are not implemented.
 
 ## Installation
 
@@ -64,9 +64,9 @@ ompi plugin list
 
 Standard help/version, subcommands, and noninteractive modes retain OMP behavior. `ompi --version` reports the installed OMP version; `ompi control version` reports the wrapper version. Only the first argument `control` selects wrapper commands; names such as `restore` and `instances` outside that namespace pass through to OMP. Interactive launch loads the adapter unless extensions are explicitly disabled.
 
-`ompi control resume SESSION_ID` is a shortcut for `ompi --resume SESSION_ID`. With a PR URL instead, `ompi control resume https://github.com/OWNER/REPO/pull/N` searches saved conversations across worktrees in the selected profile. One match resumes immediately; if several match, choose one or cancel.
+Use `ompi control resume SESSION_ID` as a shortcut for `ompi --resume SESSION_ID`. If you only know the PR, use `ompi control resume https://github.com/OWNER/REPO/pull/N` from an interactive terminal. It searches across worktrees in the selected profile. The lookup uses provider quota and can send private conversation excerpts to the configured model; pass an ID to skip the search.
 
-Check `ompi control version` to see which lookup you have. In 5.1.x, a conversation must have created the PR or explicitly reported a push. In 5.2.0, a headless OMP session sends relevant excerpts to the configured model to identify substantive work such as implementation, review, or fixes. A passing mention or a request to find the session is not itself work on the PR. The model lookup uses provider quota and can send private conversation text to the provider. Use the ID form to skip it.
+Check `ompi control version` if the interaction differs. Versions 5.2.x use a headless model and a numbered picker. See the [changelog](CHANGELOG.md) for version-specific behavior.
 
 Both inputs use native OMP resume by ID from the invoking shell. OMP handles directory changes, ownership, continuations, and forks as usual. The separate `/ompi resume PR_URL` command inside a saved managed conversation still guards the original session during its switch.
 

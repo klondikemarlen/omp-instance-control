@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.3.0 - 2026-12-07
+
+- From a shell, pass the PR URL or its `/changes` tab to `ompi control resume`. A unique saved title such as `PR#957: Show error pages` in the matching repository opens directly by session ID. Otherwise, a visible OMP prompt helps find the conversation. You can clarify the search or leave without resuming.
+
 ## 5.2.1 - 2026-12-07
 
 - Shell PR resume names the PR while searching. When several conversations match, compare descriptions of their work before choosing one.
