@@ -142,7 +142,7 @@ func TestControlResumeRejectsMissingOrInvalidTargets(t *testing.T) {
 
 func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *testing.T) {
 	const id = "019abcde-0192-7410-af2d-44ea96a1ba04"
-	const url = "https://github.com/Example/Project/pull/116"
+	const url = "https://github.com/Example/Project/pull/116/changes"
 	for _, testCase := range []struct {
 		name       string
 		args       []string
@@ -152,8 +152,8 @@ func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *tes
 		{name: "full ID", args: []string{id}, nativeArgs: []string{"-r", id}},
 		{name: "one-character ID prefix", args: []string{"0"}, nativeArgs: []string{"-r", "0"}},
 		{name: "ID with profile", args: []string{id, "--profile", "work"}, nativeArgs: []string{"--profile", "work", "-r", id}},
-		{name: "PR URL", args: []string{url}, nativeArgs: []string{"-r", id}, lookup: true},
-		{name: "PR URL with profile", args: []string{"--profile=work", url}, nativeArgs: []string{"--profile", "work", "-r", id}, lookup: true},
+		{name: "unique saved PR title", args: []string{url}, nativeArgs: []string{"-r", id}, lookup: true},
+		{name: "unique saved PR title with profile", args: []string{"--profile=work", url}, nativeArgs: []string{"--profile", "work", "-r", id}, lookup: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			directory := t.TempDir()
@@ -179,11 +179,11 @@ func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *tes
 				t.Fatal(err)
 			}
 			// Native OMP resolves the ID; the worktree need not exist.
-			finder := `#!/bin/sh
+			titleLookup := `#!/bin/sh
 printf '%s\n' "$4" > looked-up
-printf '%s\n' '[{"sessionId":"` + id + `","cwd":"/missing/worktree","evidence":"Worked on this pull request","summary":"Fixed the reconnect loop after a session expired","updatedAt":"2026-12-03T23:42:01.123Z"}]'
+printf '%s\n' '` + id + `'
 `
-			if err := os.WriteFile("node", []byte(finder), 0700); err != nil {
+			if err := os.WriteFile("node", []byte(titleLookup), 0700); err != nil {
 				t.Fatal(err)
 			}
 
@@ -204,10 +204,10 @@ printf '%s\n' '[{"sessionId":"` + id + `","cwd":"/missing/worktree","evidence":"
 			if testCase.lookup {
 				const canonicalURL = "https://github.com/example/project/pull/116\n"
 				if err != nil || string(lookedUp) != canonicalURL {
-					t.Fatalf("finder called with %q; want %q (error: %v)", lookedUp, canonicalURL, err)
+					t.Fatalf("title lookup called with %q; want %q (error: %v)", lookedUp, canonicalURL, err)
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("direct resume invoked the PR finder: %q (error: %v)", lookedUp, err)
+				t.Fatalf("direct resume invoked the PR title lookup: %q (error: %v)", lookedUp, err)
 			}
 		})
 	}

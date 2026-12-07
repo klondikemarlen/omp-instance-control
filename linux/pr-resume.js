@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process"
 import { constants } from "node:fs"
 import { open, opendir } from "node:fs/promises"
 import path from "node:path"
+import { promisify } from "node:util"
 
 const PR_URL =
-  /^https:\/\/github\.com\/([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)\/([a-zA-Z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,19})$/
+  /^https:\/\/github\.com\/([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)\/([a-zA-Z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,19})(?:\/changes)?$/
 const SESSION_FILE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_([a-zA-Z0-9_-]{1,128})\.jsonl$/
 // OMP stores main sessions one level below sessions/, in encoded cwd buckets.
 const SESSION_BUCKET = /^(?:-.*|(?:home|tmp|abs)-.+-[a-f0-9]{64})$/
@@ -29,6 +31,10 @@ const GITHUB_REFERENCE =
 const QUALIFIED_REFERENCE = /(?<![\w./-])([\w-]+\/[\w.-]+)#([1-9]\d*)(?![\w-])/gi
 const SCOPED_REFERENCE = /(?:#|\b(?:issue|pr|pull request)[ #/_-]+)([1-9]\d*)(?![\w-])/gi
 const NATIVE_SESSION_ID = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/
+const SAVED_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+const GITHUB_ORIGIN =
+  /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+)$/i
+const runGit = promisify(execFile)
 
 export async function findResumeCandidates(scope, url, cwd = process.cwd()) {
   const lookup = createLookup(scope, url)
@@ -43,12 +49,31 @@ export async function findPRSessions(scope, url) {
     throw new Error("Expected an OMP profile and a qualified GitHub pull request URL.")
   }
 
-  return findSavedSessions({ ...lookup, headless: true })
+  return findSavedSessions({ ...lookup, headless: true, repositoriesByCwd: new Map() })
+}
+
+export async function findPRSessionByTitle(scope, url) {
+  const lookup = createLookup(scope, url)
+  if (!lookup) return null
+
+  const candidates = await findSavedSessions({
+    ...lookup,
+    headless: true,
+    titleOnly: true,
+    repositoriesByCwd: new Map(),
+  })
+  return candidates.length === 1 ? candidates[0].sessionId : null
+}
+
+export function isSavedSessionUUID(value) {
+  return typeof value === "string" && value.length === 36 && SAVED_UUID.test(value)
 }
 
 async function findSavedSessions(lookup) {
   const candidates = await withSessionsDirectory(lookup, async (sessions, forbiddenWriteBits) => {
     const matches = []
+    const seenIDs = new Set()
+    const repeatedIDs = new Set()
     for await (const bucket of directoryEntries(sessions)) {
       if (!bucket.isDirectory() || !isSessionBucket(bucket.name)) {
         continue
@@ -58,6 +83,13 @@ async function findSavedSessions(lookup) {
         for await (const file of directoryEntries(directory)) {
           if (!file.isFile()) {
             continue
+          }
+          if (lookup.headless) {
+            const sessionId = SESSION_FILE.exec(file.name)?.[1]
+            if (isSavedSessionUUID(sessionId)) {
+              if (seenIDs.has(sessionId)) repeatedIDs.add(sessionId)
+              else seenIDs.add(sessionId)
+            }
           }
 
           const candidate = await inspectTranscript(
@@ -71,7 +103,10 @@ async function findSavedSessions(lookup) {
         }
       })
     }
-    return matches
+    if (repeatedIDs.size === 0) return matches
+
+    // Native resume must not pick a different journal with the same ID.
+    return matches.filter(({ sessionId }) => !repeatedIDs.has(sessionId))
   })
   if (lookup.headless && candidates === null) {
     throw new Error("Cannot access a safe session archive in the selected profile.")
@@ -244,6 +279,7 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
 
   const sessionId = match[1]
   if (lookup.headless && !NATIVE_SESSION_ID.test(sessionId)) return null
+  if (lookup.titleOnly && !isSavedSessionUUID(sessionId)) return null
 
   const sessionFile = path.join(lookup.sessionsRoot, bucket, name)
   let transcript
@@ -265,7 +301,15 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
     const lines = readLines(transcript, info.size)
     let { value: headerLine } = await lines.next()
     let header = parseRecord(headerLine)
+    let title
     if (headerLine?.length === TITLE_SLOT_BYTES - 1 && header?.type === "title" && header.v === 1) {
+      if (
+        lookup.headless &&
+        typeof header.title === "string" &&
+        !/[\p{Cc}\p{Bidi_Control}]/u.test(header.title)
+      ) {
+        title = header.title
+      }
       const next = await lines.next(true)
       headerLine = next.value
       header = parseRecord(headerLine)
@@ -281,7 +325,11 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
       return null
     }
 
-    const matchEvidence = await findEvidence(lines, lookup, header)
+    const titleMatchesPR =
+      title?.startsWith(`PR#${lookup.number}:`) && (await hasTargetRepository(lookup, header.cwd))
+    if (lookup.titleOnly && !titleMatchesPR) return null
+
+    const matchEvidence = await findEvidence(lines, lookup, header, titleMatchesPR)
     if (!matchEvidence) {
       return null
     }
@@ -299,12 +347,45 @@ async function inspectTranscript(lookup, directory, bucket, name, forbiddenWrite
       sessionFile,
       cwd: header.cwd,
       ...matchEvidence,
+      ...(title !== undefined && { title }),
+      ...(titleMatchesPR && { titleMatchesPR }),
       updatedAt: info.mtime.toISOString(),
     }
   } catch (error) {
     return unavailablePath(error)
   } finally {
     await transcript?.close()
+  }
+}
+
+async function hasTargetRepository({ repositoriesByCwd, repository }, cwd) {
+  if (!repositoriesByCwd.has(cwd)) {
+    repositoriesByCwd.set(cwd, await readGitHubOrigin(cwd))
+  }
+  return repositoriesByCwd.get(cwd) === repository
+}
+
+async function readGitHubOrigin(cwd) {
+  // Inherited Git overrides must not redirect lookup to the invoking checkout.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))
+  )
+  try {
+    const { stdout } = await runGit(
+      "git",
+      ["config", "--local", "--get-all", "remote.origin.url"],
+      {
+        cwd,
+        env,
+        timeout: 1000,
+        maxBuffer: 4096,
+      }
+    )
+    const match = GITHUB_ORIGIN.exec(stdout.trimEnd())
+    return match?.[1].replace(/\.git$/i, "").toLowerCase()
+  } catch {
+    // A missing checkout or unreadable origin does not corroborate the title.
+    return null
   }
 }
 
@@ -391,9 +472,10 @@ async function* readLines(file, size) {
   if (carried > 0 && !oversized) yield record.subarray(0, carried)
 }
 
-async function findEvidence(lines, lookup, header) {
-  const { url, headless } = lookup
-  const conversation = headless ? collectConversationEvidence(lookup, header.cwd) : null
+async function findEvidence(lines, lookup, header, titleMatchesPR) {
+  const { url, headless, titleOnly } = lookup
+  const conversation =
+    headless && !titleOnly ? collectConversationEvidence(lookup, header.cwd) : null
   const isLegacy = header.version === undefined || header.version === 1
   let evidence = null
   let latestTransfer
@@ -407,6 +489,7 @@ async function findEvidence(lines, lookup, header) {
     }
 
     const mayBeTransfer = line?.includes(TRANSFER_MARKER)
+    if (titleOnly && !mayBeTransfer) continue
     if (!mayBeTransfer) {
       if (!conversation && evidence === CREATE_EVIDENCE) continue
 
@@ -437,6 +520,7 @@ async function findEvidence(lines, lookup, header) {
 
       if (transfer) latestTransfer = transfer
     }
+    if (titleOnly) continue
     if (entry.type !== "message") {
       continue
     }
@@ -491,6 +575,7 @@ async function findEvidence(lines, lookup, header) {
     }
   }
   if (latestTransfer === "departed" || latestTransfer === "forked") return null
+  if (titleOnly) return {}
   if (!conversation) return evidence ? { evidence } : null
 
   const snippets = conversation.finish()
@@ -501,7 +586,7 @@ async function findEvidence(lines, lookup, header) {
       `Journal: checkout path identifies worktree #${lookup.number} in ${lookup.repository}.`
     )
   }
-  return snippets.length ? { snippets } : null
+  return snippets.length || titleMatchesPR ? { snippets } : null
 }
 
 function collectConversationEvidence({ repository, number }, cwd) {
