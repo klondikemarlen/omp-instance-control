@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.2.1 - 2026-12-07
+
+- Shell PR resume names the PR while searching. When several conversations match, compare descriptions of their work before choosing one.
+
 ## 5.2.0 - 2026-12-04
 
 - Shell PR resume now uses headless OMP to find conversations that worked on a PR, including reviews that did not create it or push commits. Direct session IDs still bypass lookup.
