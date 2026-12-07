@@ -66,7 +66,7 @@ Standard help/version, subcommands, and noninteractive modes retain OMP behavior
 
 Use `ompi control resume SESSION_ID` as a shortcut for `ompi --resume SESSION_ID`. If you only know the PR, use `ompi control resume https://github.com/OWNER/REPO/pull/N` from an interactive terminal. It searches across worktrees in the selected profile. The lookup uses provider quota and can send private conversation excerpts to the configured model; pass an ID to skip the search.
 
-Check `ompi control version` if the interaction differs. Versions 5.2.x use a headless model and a numbered picker. See the [changelog](CHANGELOG.md) for version-specific behavior.
+Check `ompi control version` if the interaction differs. See the [PR resume flow](CONCEPTS.md#resuming-work-on-a-pull-request) for how the helper chooses a conversation, and the [changelog](CHANGELOG.md) for version-specific behavior.
 
 Both inputs use native OMP resume by ID from the invoking shell. OMP handles directory changes, ownership, continuations, and forks as usual. The separate `/ompi resume PR_URL` command inside a saved managed conversation still guards the original session during its switch.
 

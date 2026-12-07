@@ -18,6 +18,30 @@ A control endpoint belongs to a main interactive launch, not a subagent or persi
 
 A user-facing restart selector may be a unique lowercase hexadecimal prefix of the current instance ID. The client resolves it against one profile/config-root-scoped discovery snapshot, retaining stale registrations when checking ambiguity. No lifecycle request is sent until exactly one record matches; protocol requests, result identities, and restart correlation continue using full 32-character IDs. A session ID identifies the persisted conversation instead and is not a restart selector.
 
+## Resuming Work on a Pull Request
+
+The shell helper answers “Where was I working on this PR?” rather than “Which chat mentioned it last?” This flow describes the selection policy for 5.4.0; 5.3.0 asks whenever several plausible conversations remain.
+
+```mermaid
+flowchart TD
+    A["ompi control resume"] --> B{"What did you pass?"}
+    B -->|Session ID| R["Open with native OMP resume"]
+    B -->|PR URL or /changes tab| T{"One matching PR title in the right repository?"}
+    T -->|Yes| S["Show the chosen title or ID"]
+    T -->|No| L["Open a temporary OMP lookup in this terminal"]
+    L --> E{"What does the saved work show?"}
+    E -->|One clear match| S
+    E -->|Comparable work with reliable activity times| N["Choose the most recently active"]
+    N --> S
+    E -->|Evidence unclear or newest tied| Q["Ask which conversation you meant"]
+    Q -->|You choose| S
+    Q -->|You leave| X["Open nothing"]
+    E -->|No supported match| X
+    S --> R
+```
+
+Lookup stays in the selected profile but includes sibling worktrees. Only the temporary lookup sends candidate evidence to the configured model. A newer chat that merely asked about the PR or verified someone else's changes should not displace the conversation that implemented them. Recency matters **among comparable work**, not among all mentions.
+
 ## Settled Restart Handoff
 
 1. The client reads a profile/config-root-scoped snapshot and sends one request per selected instance.
