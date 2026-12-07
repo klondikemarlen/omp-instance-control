@@ -26,9 +26,9 @@ The shell helper answers “Where was I working on this PR?” rather than “Wh
 flowchart TD
     A["ompi control resume"] --> B{"What did you pass?"}
     B -->|Session ID| R["Open with native OMP resume"]
-    B -->|PR URL or /changes tab| T{"One matching PR title in the right repository?"}
+    B -->|PR URL or /changes tab| T{"Did the local title check return one match for this repository?"}
     T -->|Yes| S["Show the chosen title or ID"]
-    T -->|No| L["Open a temporary OMP lookup in this terminal"]
+    T -->|No or check unavailable| L["Open a temporary OMP lookup in this terminal"]
     L --> E{"What does the saved work show?"}
     E -->|One clear match| S
     E -->|Comparable work with reliable activity times| N["Choose the most recently active"]
