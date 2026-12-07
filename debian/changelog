@@ -1,3 +1,9 @@
+omp-instance-control (5.4.0) resolute; urgency=medium
+
+  * Prefer recent substantive PR work and announce which conversation opens.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 07 Dec 2026 14:00:00 -0700
+
 omp-instance-control (5.3.0) resolute; urgency=medium
 
   * Find a PR's saved conversation in a visible OMP prompt before resume.

@@ -144,16 +144,27 @@ func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *tes
 	const id = "019abcde-0192-7410-af2d-44ea96a1ba04"
 	const url = "https://github.com/Example/Project/pull/116/changes"
 	for _, testCase := range []struct {
-		name       string
-		args       []string
-		nativeArgs []string
-		lookup     bool
+		name        string
+		args        []string
+		nativeArgs  []string
+		lookupTitle string // JSON value; empty means the helper must not run.
+		wantNotice  string
 	}{
 		{name: "full ID", args: []string{id}, nativeArgs: []string{"-r", id}},
 		{name: "one-character ID prefix", args: []string{"0"}, nativeArgs: []string{"-r", "0"}},
 		{name: "ID with profile", args: []string{id, "--profile", "work"}, nativeArgs: []string{"--profile", "work", "-r", id}},
-		{name: "unique saved PR title", args: []string{url}, nativeArgs: []string{"-r", id}, lookup: true},
-		{name: "unique saved PR title with profile", args: []string{"--profile=work", url}, nativeArgs: []string{"--profile", "work", "-r", id}, lookup: true},
+		{
+			name: "unique saved PR title", args: []string{url}, nativeArgs: []string{"-r", id},
+			lookupTitle: `"Implement PR lookup"`, wantNotice: "Resuming Implement PR lookup\n",
+		},
+		{
+			name: "terminal-safe PR title with profile", args: []string{"--profile=work", url}, nativeArgs: []string{"--profile", "work", "-r", id},
+			lookupTitle: `"Café\nlookup\u001b[2J\u2028fixed\u202e"`, wantNotice: "Resuming Café lookup [2J fixed\n",
+		},
+		{
+			name: "untitled PR conversation", args: []string{url}, nativeArgs: []string{"-r", id},
+			lookupTitle: `null`, wantNotice: "Resuming " + id + "\n",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			directory := t.TempDir()
@@ -174,14 +185,25 @@ func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *tes
 				_ = stdin.Close()
 			})
 
-			native := "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > launch\n"
+			stderr, err := os.Create("stderr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			originalStderr := os.Stderr
+			os.Stderr = stderr
+			t.Cleanup(func() {
+				os.Stderr = originalStderr
+				_ = stderr.Close()
+			})
+
+			native := "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > launch\nprintf 'Native resume\\n' >&2\n"
 			if err := os.WriteFile("omp", []byte(native), 0700); err != nil {
 				t.Fatal(err)
 			}
 			// Native OMP resolves the ID; the worktree need not exist.
 			titleLookup := `#!/bin/sh
 printf '%s\n' "$4" > looked-up
-printf '%s\n' '` + id + `'
+printf '%s\n' '{"sessionId":"` + id + `","title":` + testCase.lookupTitle + `}'
 `
 			if err := os.WriteFile("node", []byte(titleLookup), 0700); err != nil {
 				t.Fatal(err)
@@ -200,8 +222,15 @@ printf '%s\n' '` + id + `'
 			if string(launch) != want {
 				t.Fatalf("native OMP working directory and argv = %q; want %q", launch, want)
 			}
+			diagnostic, err := os.ReadFile("stderr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := testCase.wantNotice + "Native resume\n"; string(diagnostic) != want {
+				t.Fatalf("resume diagnostics = %q; want %q", diagnostic, want)
+			}
 			lookedUp, err := os.ReadFile("looked-up")
-			if testCase.lookup {
+			if testCase.lookupTitle != "" {
 				const canonicalURL = "https://github.com/example/project/pull/116\n"
 				if err != nil || string(lookedUp) != canonicalURL {
 					t.Fatalf("title lookup called with %q; want %q (error: %v)", lookedUp, canonicalURL, err)

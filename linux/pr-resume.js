@@ -62,7 +62,10 @@ export async function findPRSessionByTitle(scope, url) {
     titleOnly: true,
     repositoriesByCwd: new Map(),
   })
-  return candidates.length === 1 ? candidates[0].sessionId : null
+  if (candidates.length !== 1) return null
+
+  const [{ sessionId, title }] = candidates
+  return { sessionId, title }
 }
 
 export function isSavedSessionUUID(value) {
@@ -113,6 +116,8 @@ async function findSavedSessions(lookup) {
   }
 
   return (candidates ?? []).sort((left, right) => {
+    if (lookup.headless) return left.sessionFile.localeCompare(right.sessionFile)
+
     return (
       right.updatedAt.localeCompare(left.updatedAt) ||
       left.sessionFile.localeCompare(right.sessionFile)
@@ -475,9 +480,10 @@ async function* readLines(file, size) {
 async function findEvidence(lines, lookup, header, titleMatchesPR) {
   const { url, headless, titleOnly } = lookup
   const conversation =
-    headless && !titleOnly ? collectConversationEvidence(lookup, header.cwd) : null
+    headless && !titleOnly ? collectConversationEvidence(lookup, header.cwd, titleMatchesPR) : null
   const isLegacy = header.version === undefined || header.version === 1
   let evidence = null
+  let creationTimestamp
   let latestTransfer
   const calls = new Set()
   let assistantEntryId
@@ -527,7 +533,7 @@ async function findEvidence(lines, lookup, header, titleMatchesPR) {
 
     const message = entry.message
     if (message?.role === "user" || message?.role === "assistant") {
-      conversation?.observe(message)
+      conversation?.observe(entry)
     }
     if (evidence === CREATE_EVIDENCE) continue
 
@@ -569,6 +575,7 @@ async function findEvidence(lines, lookup, header, titleMatchesPR) {
       lastResultEntryId = entry.id
       if (calls.delete(message.toolCallId) && hasSuccessfulPROutput(message, url)) {
         evidence = CREATE_EVIDENCE
+        if (conversation) creationTimestamp = entry.timestamp
       }
     } else {
       calls.clear()
@@ -578,20 +585,26 @@ async function findEvidence(lines, lookup, header, titleMatchesPR) {
   if (titleOnly) return {}
   if (!conversation) return evidence ? { evidence } : null
 
-  const snippets = conversation.finish()
+  const excerpts = conversation.finish()
   if (evidence === CREATE_EVIDENCE) {
-    snippets.push(`Journal: a successful gh pr create result returned ${url}.`)
-  } else if (snippets.length && conversation.inTargetWorktree) {
-    snippets.unshift(
-      `Journal: checkout path identifies worktree #${lookup.number} in ${lookup.repository}.`
-    )
+    const timestamp = journalTimestamp(creationTimestamp)
+    excerpts.push({
+      text: `Journal: a successful gh pr create result returned ${url}.`,
+      timestamp,
+    })
+  } else if (excerpts.length && conversation.inTargetWorktree) {
+    excerpts.unshift({
+      text: `Journal: checkout path identifies worktree #${lookup.number} in ${lookup.repository}.`,
+      timestamp: null,
+    })
   }
-  return snippets.length || titleMatchesPR ? { snippets } : null
+  return excerpts.length || titleMatchesPR ? { excerpts } : null
 }
 
-function collectConversationEvidence({ repository, number }, cwd) {
+function collectConversationEvidence({ repository, number }, cwd, titleMatchesPR) {
   const escapedRepo = repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const hasRepositoryCwd = new RegExp(`/${escapedRepo}(?:-worktrees/|/|$)`, "i").test(cwd)
+  const hasRepositoryCwd =
+    titleMatchesPR || new RegExp(`/${escapedRepo}(?:-worktrees/|/|$)`, "i").test(cwd)
   const worktreeReference = new RegExp(
     `(?<![\\w.-])${escapedRepo}-worktrees/(?:issue[-_]|pr[-_])?${number}(?![\\w])`,
     "i"
@@ -607,7 +620,7 @@ function collectConversationEvidence({ repository, number }, cwd) {
 
   return {
     inTargetWorktree,
-    observe(message) {
+    observe({ message, timestamp }) {
       if (message.role === "assistant" && ["aborted", "error"].includes(message.stopReason)) return
 
       const isUserTurn = message.role === "user"
@@ -628,24 +641,37 @@ function collectConversationEvidence({ repository, number }, cwd) {
       if (current.hasReference) conflictingTurn = false
       if (conflictingTurn) return
 
+      const excerpt = { text: current.snippet, timestamp }
       if (pendingWindow) {
-        pendingWindow.after = current.snippet
+        pendingWindow.after = excerpt
         pendingWindow = undefined
       }
 
-      if (current.hasReference || inTargetWorktree) {
+      if (current.hasReference || inTargetWorktree || titleMatchesPR) {
         // Keep the first anchor and the most recent windows, not every repeat.
         if (windows.length === REFERENCE_WINDOWS) windows.splice(1, 1)
-        pendingWindow = { before: previous, anchor: current.snippet }
+        pendingWindow = { before: previous, anchor: excerpt }
         windows.push(pendingWindow)
       }
-      previous = current.snippet
+      previous = excerpt
     },
     finish() {
-      const snippets = windows.flatMap(({ before, anchor, after }) => [before, anchor, after])
-      return [...new Set(snippets.filter(Boolean))]
+      const excerpts = windows.flatMap(({ before, anchor, after }) => [before, anchor, after])
+      return [...new Set(excerpts.filter(Boolean))].map((excerpt) => {
+        const timestamp = journalTimestamp(excerpt.timestamp)
+        return { text: excerpt.text, timestamp }
+      })
     },
   }
+}
+
+function journalTimestamp(timestamp) {
+  if (typeof timestamp !== "string" || timestamp.length !== 24) return null
+
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== timestamp) return null
+
+  return timestamp
 }
 
 function referenceOffset(text, repository, number, worktreeReference, hasRepositoryCwd) {

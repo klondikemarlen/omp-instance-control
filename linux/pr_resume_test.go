@@ -11,6 +11,8 @@ import (
 
 const testPRResumeURL = "https://github.com/example/project/pull/116"
 const testPRSessionID = "019abcde-0192-7410-af2d-44ea96a1ba04"
+const testPRSessionTitle = "Implement PR lookup"
+const testPRSessionJSON = `{"sessionId":"` + testPRSessionID + `","title":"` + testPRSessionTitle + `"}`
 
 func TestPRResumeUsesUniqueTitleWithoutLaunchingInteractiveOMP(t *testing.T) {
 	setPRResumeTerminal(t, false)
@@ -25,15 +27,15 @@ func TestPRResumeUsesUniqueTitleWithoutLaunchingInteractiveOMP(t *testing.T) {
 		" && test \"$2\" = " + shellQuote(scope.AgentDir) +
 		" && test \"$3\" = " + shellQuote(scope.ID) +
 		" && test \"$4\" = " + shellQuote(testPRResumeURL) + " || exit 9\n" +
-		"printf '%s\\n' " + shellQuote(testPRSessionID) + "\n"
+		"printf '%s\\n' " + shellQuote(testPRSessionJSON) + "\n"
 	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(adapter)), "node"), []byte(node), 0700); err != nil {
 		t.Fatal(err)
 	}
 
-	id, err := FindPullRequestSession(testPRResumeURL, "work", adapter)
+	session, err := FindPullRequestSession(testPRResumeURL, "work", adapter)
 
-	if err != nil || id != testPRSessionID {
-		t.Fatalf("lookup returned %q, err=%v; want %q", id, err, testPRSessionID)
+	if err != nil || session.SessionID != testPRSessionID || session.Title != testPRSessionTitle {
+		t.Fatalf("lookup returned %+v, err=%v; want ID %q and title %q", session, err, testPRSessionID, testPRSessionTitle)
 	}
 }
 
@@ -41,17 +43,17 @@ func TestPRResumeRequiresTerminalWhenTitleLookupIsUnavailable(t *testing.T) {
 	setPRResumeTerminal(t, false)
 	adapter := preparePRLookup(t, "", "")
 
-	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+	session, err := FindPullRequestSession(testPRResumeURL, "", adapter)
 
-	if id != "" || err == nil || !strings.Contains(err.Error(), "requires an interactive terminal") {
-		t.Fatalf("lookup returned %q, err=%v; want a terminal requirement", id, err)
+	if session != (PRSession{}) || err == nil || !strings.Contains(err.Error(), "requires an interactive terminal") {
+		t.Fatalf("lookup returned %+v, err=%v; want a terminal requirement", session, err)
 	}
 }
 
 func TestPRResumeStartsEphemeralOMPWithSelectedProfileAndReadsPrivateResult(t *testing.T) {
 	setPRResumeTerminal(t, true)
 	adapter := preparePRLookup(t, "inherited", "cat > \"$root/received-input\"\nprintf 'lookup output\\n'\nprintf 'lookup diagnostic\\n' >&2\n"+
-		"printf '%s\\n' "+shellQuote(testPRSessionID)+" > \"$OMPI_PR_RESUME_RESULT\"\n")
+		"printf '%s\\n' "+shellQuote(testPRSessionJSON)+" > \"$OMPI_PR_RESUME_RESULT\"\n")
 	root := filepath.Dir(filepath.Dir(adapter))
 	t.Chdir(root)
 	t.Setenv(ompConfigFilesEnv, "model.yml")
@@ -62,10 +64,10 @@ func TestPRResumeStartsEphemeralOMPWithSelectedProfileAndReadsPrivateResult(t *t
 	}
 	capturePRLookupTerminal(t, root, "my choice")
 
-	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+	session, err := FindPullRequestSession(testPRResumeURL, "", adapter)
 
-	if err != nil || id != testPRSessionID {
-		t.Fatalf("lookup returned %q, err=%v; want %q", id, err, testPRSessionID)
+	if err != nil || session.SessionID != testPRSessionID || session.Title != testPRSessionTitle {
+		t.Fatalf("lookup returned %+v, err=%v; want ID %q and title %q", session, err, testPRSessionID, testPRSessionTitle)
 	}
 	assertPRLookupFile(t, root, "profile-dir", scope.AgentDir+"\n")
 	assertPRLookupFile(t, root, "target-url", testPRResumeURL+"\n")
@@ -106,10 +108,10 @@ func TestPRResumeCancelsWhenInteractiveOMPClosesWithoutResult(t *testing.T) {
 	setPRResumeTerminal(t, true)
 	adapter := preparePRLookup(t, "", "")
 
-	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+	session, err := FindPullRequestSession(testPRResumeURL, "", adapter)
 
-	if err != nil || id != "" {
-		t.Fatalf("lookup returned %q, err=%v; want clean cancellation without an ID", id, err)
+	if err != nil || session != (PRSession{}) {
+		t.Fatalf("lookup returned %+v, err=%v; want clean cancellation without a conversation", session, err)
 	}
 }
 
@@ -120,18 +122,33 @@ func TestPRResumeRejectsInvalidOrUncommittedInteractiveHandoffs(t *testing.T) {
 		wantError string
 	}{
 		{
-			name:      "prefix",
-			lookup:    `printf '019abcde\n' > "$OMPI_PR_RESUME_RESULT"`,
+			name:      "UUID prefix",
+			lookup:    `printf '%s\n' '{"sessionId":"019abcde","title":null}' > "$OMPI_PR_RESUME_RESULT"`,
 			wantError: "exact saved session ID",
 		},
 		{
-			name:      "two IDs",
-			lookup:    `printf '%s\n%s\n' "` + testPRSessionID + `" "` + testPRSessionID + `" > "$OMPI_PR_RESUME_RESULT"`,
-			wantError: "exact saved session ID",
+			name:      "bare UUID",
+			lookup:    `printf '%s\n' '` + testPRSessionID + `' > "$OMPI_PR_RESUME_RESULT"`,
+			wantError: "session ID and title",
+		},
+		{
+			name:      "two results",
+			lookup:    `printf '%s\n%s\n' '` + testPRSessionJSON + `' '` + testPRSessionJSON + `' > "$OMPI_PR_RESUME_RESULT"`,
+			wantError: "session ID and title",
+		},
+		{
+			name:      "non-string title",
+			lookup:    `printf '%s\n' '{"sessionId":"` + testPRSessionID + `","title":23}' > "$OMPI_PR_RESUME_RESULT"`,
+			wantError: "saved title or null",
+		},
+		{
+			name:      "oversize result",
+			lookup:    `printf '%s\n' '{"sessionId":"` + testPRSessionID + `","title":"` + strings.Repeat("a", maxPRResultBytes) + `"}' > "$OMPI_PR_RESUME_RESULT"`,
+			wantError: "exceeds its size limit",
 		},
 		{
 			name:      "not private",
-			lookup:    `umask 022; printf '%s\n' "` + testPRSessionID + `" > "$OMPI_PR_RESUME_RESULT"`,
+			lookup:    `umask 022; printf '%s\n' '` + testPRSessionJSON + `' > "$OMPI_PR_RESUME_RESULT"`,
 			wantError: "private regular file",
 		},
 		{
@@ -141,7 +158,7 @@ func TestPRResumeRejectsInvalidOrUncommittedInteractiveHandoffs(t *testing.T) {
 		},
 		{
 			name:      "valid result before failed exit",
-			lookup:    `printf '%s\n' "` + testPRSessionID + `" > "$OMPI_PR_RESUME_RESULT"; exit 17`,
+			lookup:    `printf '%s\n' '` + testPRSessionJSON + `' > "$OMPI_PR_RESUME_RESULT"; exit 17`,
 			wantError: "exited with status 17",
 		},
 	} {
@@ -149,10 +166,10 @@ func TestPRResumeRejectsInvalidOrUncommittedInteractiveHandoffs(t *testing.T) {
 			setPRResumeTerminal(t, true)
 			adapter := preparePRLookup(t, "", scenario.lookup+"\n")
 
-			id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
+			session, err := FindPullRequestSession(testPRResumeURL, "", adapter)
 
-			if id != "" || err == nil || !strings.Contains(err.Error(), scenario.wantError) {
-				t.Fatalf("lookup returned %q, err=%v; want no ID and %q", id, err, scenario.wantError)
+			if session != (PRSession{}) || err == nil || !strings.Contains(err.Error(), scenario.wantError) {
+				t.Fatalf("lookup returned %+v, err=%v; want no conversation and %q", session, err, scenario.wantError)
 			}
 		})
 	}
