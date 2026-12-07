@@ -16,11 +16,12 @@ const resumeUsage = "ompi control resume SESSION_ID|PR_URL [--profile NAME]"
 const resumeHelp = `Usage: ` + resumeUsage + `
 
 Pass a session ID or ID prefix directly to native OMP resume.
-A GitHub pull request URL must be https://github.com/OWNER/REPO/pull/N.
-For a PR URL, headless OMP uses the selected profile's configured model to
-assess excerpts from saved conversations. If several match, choose or cancel.
-Both inputs launch OMP in the current directory. OMP handles ownership,
-continuations, and forks as usual.
+A GitHub pull request URL can end with /pull/N or /pull/N/changes.
+A unique saved PR title in the selected profile can resume directly. Otherwise,
+an interactive OMP lookup searches saved conversations and asks if the choice
+is unclear. Close the lookup to cancel without opening a saved conversation.
+The chosen conversation opens through native OMP resume in the current
+directory. OMP handles ownership, continuations, and forks as usual.
 `
 
 var resumeSessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$`)
@@ -44,7 +45,7 @@ func runResume(args []string) (int, error) {
 	target := positionals[0]
 	url, urlError := protocol.NormalizePullRequestURL(target)
 	if urlError != nil && !resumeSessionIDPattern.MatchString(target) {
-		return 0, usageError("expected a session ID or a GitHub pull request URL (https://github.com/OWNER/REPO/pull/N)")
+		return 0, usageError("expected a session ID or a GitHub pull request URL (https://github.com/OWNER/REPO/pull/N, optionally ending in /changes)")
 	}
 
 	recordCLIUsage("work.resume", protocol.Scope{}, *profile)
@@ -62,6 +63,10 @@ func runResume(args []string) (int, error) {
 		sessionID, err = linux.FindPullRequestSession(url, *profile, extensionPath)
 		if err != nil {
 			return 1, err
+		}
+		if sessionID == "" {
+			fmt.Fprintln(os.Stderr, "PR resume cancelled; no conversation was opened.")
+			return 0, nil
 		}
 	}
 

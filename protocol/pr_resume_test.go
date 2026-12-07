@@ -18,6 +18,10 @@ func TestNormalizePullRequestURL(t *testing.T) {
 			input: "https://github.com/OWNER/.GitHub/pull/1",
 			want:  "https://github.com/owner/.github/pull/1",
 		},
+		{
+			input: "https://github.com/Case-Owner/CaSe_REPO/pull/93/changes",
+			want:  "https://github.com/case-owner/case_repo/pull/93",
+		},
 	} {
 		got, err := NormalizePullRequestURL(test.input)
 		if err != nil || got != test.want {
@@ -38,6 +42,10 @@ func TestNormalizePullRequestURLRejectsExtraSyntax(t *testing.T) {
 		"https://github.com/owner/../pull/1",
 		"https://github.com/own%65r/repo/pull/1",
 		"https://github.com/owner/repo/pull/1/",
+		"https://github.com/owner/repo/pull/1/files",
+		"https://github.com/owner/repo/pull/1/changes/",
+		"https://github.com/owner/repo/pull/1/changes?diff=split",
+		"https://github.com/owner/repo/pull/1/changes#diff-anchor",
 		"https://github.com/owner/repo/pull/1?",
 		"https://github.com/owner/repo/pull/1#comment",
 		"https://github.com/owner/repo/pull/01",

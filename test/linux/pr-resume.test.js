@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   appendFile,
   chmod,
   link,
   mkdir,
   mkdtemp,
+  readFile,
   rm,
+  stat,
   symlink,
   utimes,
   writeFile as writeJournalFile,
@@ -16,7 +18,9 @@ import path from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 
+import registerPRResumePrompt from "../../linux/pr-resume-prompt.js"
 import {
+  findPRSessionByTitle,
   findPRSessions,
   findResumeCandidates,
   normalizePRResumeURL,
@@ -27,7 +31,9 @@ import { getScope } from "../../protocol/index.js"
 const prURL = "https://github.com/example/project/pull/42"
 const timestamp = "2026-11-25T00:00:00.000Z"
 const filename = (id) => `2026-11-25T00-00-00-000Z_${id}.jsonl`
-const finder = fileURLToPath(new URL("../../linux/find-pr-sessions.js", import.meta.url))
+const titleFinder = fileURLToPath(new URL("../../linux/find-pr-session-title.js", import.meta.url))
+const matchingID = "0197f412-3c4d-7123-8f90-1234567890ab"
+const otherID = "0197f412-3c4d-7123-8f90-1234567890ac"
 
 function writeFile(file, content) {
   return writeJournalFile(file, content, {
@@ -325,9 +331,9 @@ test("when creation evidence belongs to another directory, lookup and revalidati
   assert.equal(revalidated, null)
 })
 
-test("when sibling worktrees contain PR work, shell lookup returns identities and summaries without journal content", async (t) => {
+test("when sibling worktrees contain PR work, archive search returns their identities and bounded evidence", async (t) => {
   // Arrange
-  const { bucket, cwd, env, root, scope } = await createFixture(t)
+  const { bucket, cwd, root, scope } = await createFixture(t)
   const worktreeBucket = path.join(path.dirname(bucket), "-project-worktrees-fix")
   const worktreeCwd = path.join(root, "example", "project-worktrees", "issue-42-fix")
   await mkdir(worktreeBucket, { mode: 0o700 })
@@ -359,24 +365,9 @@ test("when sibling worktrees contain PR work, shell lookup returns identities an
   const createdActivity = new Date(timestamp)
   await utimes(relatedJournal, relatedActivity, relatedActivity)
   await utimes(createdJournal, createdActivity, createdActivity)
-  const ompStub = path.join(root, "fake-omp")
-  const decisions = [
-    { index: 0, kind: "reviewed", summary: "Found a race in expired lease handling" },
-    { index: 1, kind: "created", summary: "Opened the pull request" },
-  ]
-  await writeJournalFile(
-    ompStub,
-    `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${JSON.stringify(decisions)}'\n`,
-    { mode: 0o700 }
-  )
 
   // Act
   const candidates = await findPRSessions(scope, prURL)
-  const result = spawnSync(process.execPath, [finder, scope.agentDir, scope.id, prURL, "default"], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, ...env, OMP_INSTANCE_CONTROL_OMP: ompStub },
-  })
   const interactiveMatches = await findResumeCandidates(scope, prURL, cwd)
 
   // Assert
@@ -398,23 +389,6 @@ test("when sibling worktrees contain PR work, shell lookup returns identities an
       cwd,
       updatedAt: createdActivity.toISOString(),
       snippets: [`Journal: a successful gh pr create result returned ${prURL}.`],
-    },
-  ])
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(JSON.parse(result.stdout), [
-    {
-      sessionId: relatedID,
-      cwd: worktreeCwd,
-      evidence: "Reviewed this pull request",
-      summary: "Found a race in expired lease handling",
-      updatedAt: relatedActivity.toISOString(),
-    },
-    {
-      sessionId: "creator",
-      cwd,
-      evidence: "Created this pull request",
-      summary: "Opened the pull request",
-      updatedAt: createdActivity.toISOString(),
     },
   ])
   assert.deepEqual(interactiveMatches, [])
@@ -608,20 +582,6 @@ test("when forks and continuations have native session identities, only shell lo
   assert.deepEqual(slashMatches, [])
 })
 
-test("when the scope ID is invalid, shell lookup fails without returning candidates", async (t) => {
-  // Arrange
-  const { agentDir, id } = (await createFixture(t)).scope
-
-  // Act
-  const result = spawnSync(process.execPath, [finder, agentDir, `${id}\n`, prURL, "default"], {
-    encoding: "utf8",
-  })
-
-  // Assert
-  assert.equal(result.status, 1)
-  assert.equal(result.stdout, "")
-})
-
 test("when journals cross a storage boundary, lookup excludes them from the current profile", async (t) => {
   // Arrange
   const { bucket, cwd, env, scope } = await createFixture(t)
@@ -796,6 +756,8 @@ test("when a resume URL is provided, only a qualified GitHub PR is accepted", ()
   // Arrange
   const inputs = [
     "https://github.com/Example/Project/pull/42",
+    "https://github.com/Example/Project/pull/42/changes",
+    "https://github.com/example/project/pull/42/changes/extra",
     "https://github.com/example/project/issues/42",
     "https://github.com/example/project/pull/42?x=y",
     "https://github.com@example.org/example/project/pull/42",
@@ -806,5 +768,236 @@ test("when a resume URL is provided, only a qualified GitHub PR is accepted", ()
   const normalized = inputs.map(normalizePRResumeURL)
 
   // Assert
-  assert.deepEqual(normalized, [prURL, null, null, null, null])
+  assert.deepEqual(normalized, [prURL, prURL, null, null, null, null, null])
 })
+
+test("when one saved title matches the exact PR and origin, preflight returns its UUID unless ambiguous", async (t) => {
+  // Arrange
+  const { bucket, cwd, root, scope } = await createFixture(t)
+  const unrelatedCwd = path.join(root, "unrelated", "project")
+  await mkdir(unrelatedCwd, { recursive: true })
+  for (const [checkout, remote] of [
+    [cwd, "git@github.com:example/project.git"],
+    [unrelatedCwd, "https://github.com/unrelated/project.git"],
+  ]) {
+    execFileSync("git", ["init", "--quiet", checkout])
+    execFileSync("git", ["-C", checkout, "config", "remote.origin.url", remote])
+  }
+  await writeFile(
+    path.join(bucket, filename(otherID)),
+    titledJournal(
+      "PR#42: Same number from a different repository",
+      sessionHeader(otherID, unrelatedCwd)
+    )
+  )
+  await writeFile(
+    path.join(bucket, filename("0197f412-3c4d-7123-8f90-1234567890ad")),
+    titledJournal(
+      "PR#420: Similar number",
+      sessionHeader("0197f412-3c4d-7123-8f90-1234567890ad", cwd)
+    )
+  )
+  await writeFile(
+    path.join(bucket, filename("0197f412-3c4d-7123-8f90-1234567890ae")),
+    titledJournal(
+      "Investigate PR#42: Mere title mention",
+      sessionHeader("0197f412-3c4d-7123-8f90-1234567890ae", cwd),
+      userMessage(`Can you find the conversation for ${prURL}?`)
+    )
+  )
+  const markedTitle = "PR#42: Fix workflow error pages — wrap"
+  await writeFile(
+    path.join(bucket, filename(matchingID)),
+    titledJournal(markedTitle, sessionHeader(matchingID, cwd))
+  )
+
+  // Act
+  const preflight = spawnSync(process.execPath, [titleFinder, scope.agentDir, scope.id, prURL], {
+    encoding: "utf8",
+  })
+
+  const copyBucket = path.join(path.dirname(bucket), "-project-copy")
+  await mkdir(copyBucket, { mode: 0o700 })
+  const copyJournal = path.join(copyBucket, filename(matchingID))
+  await writeFile(copyJournal, jsonl(sessionHeader(matchingID, unrelatedCwd)))
+  const copiedSessionMatch = await findPRSessionByTitle(scope, prURL)
+  await rm(copyJournal)
+
+  const duplicateID = "0197f412-3c4d-7123-8f90-1234567890af"
+  const duplicateTitle = "PR#42: Fix access after step deletion — wrap"
+  await writeFile(
+    path.join(bucket, filename(duplicateID)),
+    titledJournal(duplicateTitle, sessionHeader(duplicateID, cwd))
+  )
+
+  const ambiguousTitleMatch = await findPRSessionByTitle(scope, prURL)
+  const candidates = await findPRSessions(scope, prURL)
+
+  // Assert
+  assert.equal(preflight.status, 0, preflight.stderr)
+  assert.equal(preflight.stdout, `${matchingID}\n`)
+  assert.equal(ambiguousTitleMatch, null)
+  assert.equal(copiedSessionMatch, null)
+  assert.deepEqual(
+    new Map(
+      candidates
+        .filter(({ titleMatchesPR }) => titleMatchesPR)
+        .map(({ sessionId, title }) => [sessionId, title])
+    ),
+    new Map([
+      [matchingID, markedTitle],
+      [duplicateID, duplicateTitle],
+    ])
+  )
+})
+
+test("when interactive lookup finds PR work in the selected profile, it shares scoped evidence and hands off only its exact UUID", async (t) => {
+  // Arrange
+  const { bucket, cwd, root, scope } = await createFixture(t)
+  const resultFile = path.join(root, "result")
+  const tools = configureLookup(t, scope.agentDir, resultFile)
+  let resultAtShutdown
+  const ctx = lookupContext(() => {
+    resultAtShutdown = readFile(resultFile, "utf8")
+  })
+  await writeFile(
+    path.join(bucket, filename(matchingID)),
+    jsonl(
+      sessionHeader(matchingID, cwd),
+      userMessage(`Please fix the expiry race on ${prURL}.`),
+      assistantStatus("Fixed the expiry race in the retry path.")
+    )
+  )
+  const otherProfile = path.join(root, "unselected")
+  const otherBucket = path.join(otherProfile, "sessions", "-project")
+  await mkdir(otherBucket, { recursive: true, mode: 0o700 })
+  await writeFile(
+    path.join(otherBucket, filename(otherID)),
+    jsonl(sessionHeader(otherID, cwd), creationCall(), creationResult())
+  )
+
+  // Act
+  const { candidates } = await runLookupTool(tools, "search_pr_sessions", {}, ctx)
+  const { excerpts } = await runLookupTool(
+    tools,
+    "inspect_pr_session",
+    { sessionId: matchingID },
+    ctx
+  )
+
+  // Assert
+  assert.deepEqual(excerpts, [
+    `User: Please fix the expiry race on ${prURL}.`,
+    "Assistant: Fixed the expiry race in the retry path.",
+  ])
+  assert.deepEqual(
+    candidates.map(({ sessionId }) => sessionId),
+    [matchingID]
+  )
+  assert.equal(JSON.stringify(candidates).includes(bucket), false)
+
+  // Act / Assert: Invalid choices do not create a result.
+  for (const sessionId of [matchingID.slice(0, -1), `${matchingID}\n`, otherID]) {
+    await assert.rejects(runLookupTool(tools, "resume_found_session", { sessionId }, ctx), /UUID/)
+  }
+  await assert.rejects(stat(resultFile), { code: "ENOENT" })
+
+  await runLookupTool(tools, "resume_found_session", { sessionId: matchingID }, ctx)
+
+  assert.equal(await resultAtShutdown, `${matchingID}\n`)
+  assert.equal((await stat(resultFile)).mode & 0o777, 0o600)
+  await assert.rejects(
+    runLookupTool(tools, "resume_found_session", { sessionId: matchingID }, ctx),
+    { code: "EEXIST" }
+  )
+  assert.equal(await readFile(resultFile, "utf8"), `${matchingID}\n`)
+})
+
+test("when a saved candidate disappears after lookup, the tool refuses handoff and leaves the terminal open", async (t) => {
+  // Arrange
+  const { bucket, cwd, root, scope } = await createFixture(t)
+  const resultFile = path.join(root, "result")
+  const sessionFile = path.join(bucket, filename(matchingID))
+  const tools = configureLookup(t, scope.agentDir, resultFile)
+  let shutdowns = 0
+  const ctx = lookupContext(() => {
+    shutdowns++
+  })
+  await writeFile(
+    sessionFile,
+    jsonl(sessionHeader(matchingID, cwd), creationCall(), creationResult())
+  )
+
+  // Act
+  await runLookupTool(tools, "search_pr_sessions", {}, ctx)
+  await rm(sessionFile)
+
+  // Assert
+  await assert.rejects(
+    runLookupTool(tools, "resume_found_session", { sessionId: matchingID }, ctx),
+    /does not identify one saved candidate/
+  )
+  await assert.rejects(stat(resultFile), { code: "ENOENT" })
+  assert.equal(shutdowns, 0)
+})
+
+test("when the lookup tools are called from a persisted conversation, they refuse to search", async (t) => {
+  // Arrange
+  const { cwd, root, scope } = await createFixture(t)
+  const resultFile = path.join(root, "result")
+  const tools = configureLookup(t, scope.agentDir, resultFile)
+  const ctx = {
+    ...lookupContext(),
+    sessionManager: { getSessionFile: () => path.join(cwd, "active-session.jsonl") },
+  }
+
+  // Act / Assert
+  await assert.rejects(
+    runLookupTool(tools, "search_pr_sessions", {}, ctx),
+    /temporary main OMP terminal/
+  )
+})
+
+function titledJournal(title, ...records) {
+  const titleRecord = JSON.stringify({ type: "title", v: 1, title })
+  return `${titleRecord}${" ".repeat(255 - Buffer.byteLength(titleRecord))}\n${jsonl(...records)}`
+}
+
+function configureLookup(t, agentDir, resultFile) {
+  const settings = {
+    OMPI_PR_RESUME_PROFILE_DIR: agentDir,
+    OMPI_PR_RESUME_RESULT: resultFile,
+    OMPI_PR_RESUME_URL: prURL,
+  }
+  const previous = Object.entries(settings).map(([key]) => [key, process.env[key]])
+  Object.assign(process.env, settings)
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  const tools = new Map()
+  registerPRResumePrompt({
+    registerTool: (tool) => tools.set(tool.name, tool),
+    zod: {
+      object: () => ({ strict: () => ({}) }),
+      string: () => ({}),
+    },
+  })
+  return tools
+}
+
+function lookupContext(shutdown) {
+  return {
+    agent: { kind: "main" },
+    mode: "tui",
+    sessionManager: { getSessionFile: () => undefined },
+    shutdown,
+  }
+}
+
+async function runLookupTool(tools, name, params, ctx) {
+  const { details } = await tools.get(name).execute("lookup", params, undefined, undefined, ctx)
+  return details
+}
