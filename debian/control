@@ -17,4 +17,4 @@ Description: Native ompi wrapper for participating OMP terminals
  Launches standard OMP through ompi and adds explicit scoped instance
  discovery and settled-boundary restart/resume in the same terminal.
  Includes the public-API JavaScript adapter loaded by an independently
- installed OMP executable. Only shell PR lookup needs Node.js.
+ installed OMP executable.

@@ -1,3 +1,9 @@
+omp-instance-control (5.3.0) resolute; urgency=medium
+
+  * Find a PR's saved conversation in a visible OMP prompt before resume.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 07 Dec 2026 13:00:00 -0700
+
 omp-instance-control (5.2.1) resolute; urgency=medium
 
   * Describe each matching conversation in the shell PR resume picker.
