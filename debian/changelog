@@ -1,3 +1,9 @@
+omp-instance-control (5.2.1) resolute; urgency=medium
+
+  * Describe each matching conversation in the shell PR resume picker.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 07 Dec 2026 11:11:19 -0700
+
 omp-instance-control (5.2.0) resolute; urgency=medium
 
   * Find conversations by substantive PR work using headless OMP.
