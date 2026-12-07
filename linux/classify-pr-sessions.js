@@ -11,6 +11,8 @@ const evidenceLabels = new Map([
 const maxBatchCandidates = 16
 const maxBatchBytes = 48 * 1024
 const maxOutputBytes = 16 * 1024
+const maxSummaryBytes = 160
+const unsafeSummaryCharacters = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u
 const batchTimeoutMs = 2 * 60_000
 const lookupTimeoutMs = 5 * 60_000
 
@@ -29,7 +31,8 @@ Include a candidate only when the evidence ties actual work in that conversation
 - "reviewed": the conversation performed substantive review, verification, or QA on the PR's changes, even without edits, a push, or a posted review.
 - "worked": the conversation implemented, fixed, tested, or shipped changes for that PR, even without a push.
 Exclude incidental links, status questions, lookup or resume requests, announcements about another conversation's work, unexecuted plans, and unrelated work on another PR. Do not infer ownership from a URL mention alone. If several kinds apply, use created, then worked, then reviewed.
-Return only a JSON array of objects with exactly two keys: "index" (the supplied integer) and "kind" (one of "created", "reviewed", "worked"). Include each matching index once. Return [] when nothing qualifies.`
+For each match, summarize the specific work performed so the operator can distinguish it from other matching conversations, including ones of the same kind. Use your own words, lead with the action and name what it affected when supported by the snippets. Do not merely repeat the kind when specific work is visible. Do not quote excerpts or include secrets, private details, irrelevant work, or guessed next steps. If only sparse evidence is available, describe only the action it establishes.
+Return only a JSON array of objects with exactly three keys: "index" (the supplied integer), "kind" (one of "created", "reviewed", "worked"), and "summary" (trimmed plain text on one line, at most ${maxSummaryBytes} UTF-8 bytes, containing a letter, without control or invisible formatting characters). Include each matching index once. Return [] when nothing qualifies.`
 
 export async function classifyPRSessions(
   { agentDir, profile, url, candidates },
@@ -79,11 +82,11 @@ export async function classifyPRSessions(
       const decisions = readDecisions(output, start, end)
 
       for (let index = start; index < end; index++) {
-        const evidence = decisions.get(index)
-        if (!evidence) continue
+        const decision = decisions.get(index)
+        if (!decision) continue
 
         const { sessionId, cwd, updatedAt } = candidates[index]
-        matches.push({ sessionId, cwd, updatedAt, evidence })
+        matches.push({ sessionId, cwd, updatedAt, ...decision })
       }
     }
     return matches
@@ -167,18 +170,29 @@ function readDecisions(output, start, end) {
       throw new Error("OMP PR classifier returned an invalid decision.")
     }
 
-    const { index, kind } = decision
+    const { index, kind, summary } = decision
     if (
-      Object.keys(decision).length !== 2 ||
+      Object.keys(decision).length !== 3 ||
       !Number.isInteger(index) ||
       index < start ||
       index >= end ||
       matches.has(index) ||
-      !evidenceLabels.has(kind)
+      !evidenceLabels.has(kind) ||
+      !isValidSummary(summary)
     ) {
       throw new Error("OMP PR classifier returned an invalid decision.")
     }
-    matches.set(index, evidenceLabels.get(kind))
+    matches.set(index, { evidence: evidenceLabels.get(kind), summary })
   }
   return matches
+}
+
+function isValidSummary(summary) {
+  return (
+    typeof summary === "string" &&
+    Buffer.byteLength(summary) <= maxSummaryBytes &&
+    summary.trim() === summary &&
+    /\p{L}/u.test(summary) &&
+    !unsafeSummaryCharacters.test(summary)
+  )
 }

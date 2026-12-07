@@ -13,15 +13,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
 type prSessionCandidate struct {
-	SessionID string `json:"sessionId"`
-	CWD       string `json:"cwd"`
-	Evidence  string `json:"evidence"`
-	UpdatedAt string `json:"updatedAt"`
+	SessionID string    `json:"sessionId"`
+	CWD       string    `json:"cwd"`
+	Evidence  string    `json:"evidence"`
+	Summary   string    `json:"summary"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 var prSessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$`)
@@ -34,7 +36,14 @@ func FindPullRequestSession(url, profile, extensionPath string) (string, error) 
 		return "", err
 	}
 	if stdoutIsTerminal() {
-		fmt.Fprintf(os.Stderr, "Searching profile %s for PR work with headless OMP…\n", scope.Profile)
+		target := strings.TrimPrefix(url, "https://github.com/")
+		number := filepath.Base(target)
+		repository := strings.TrimSuffix(target, "/pull/"+number)
+		profileLabel := ""
+		if scope.Profile != "default" {
+			profileLabel = " in profile " + scope.Profile
+		}
+		fmt.Fprintf(os.Stderr, "Looking for saved conversations about %s#%s%s…\n", repository, number, profileLabel)
 	}
 	candidates, err := findPRSessions(scope, url, extensionPath)
 	if err != nil {
@@ -74,7 +83,10 @@ func findPRSessions(scope protocol.Scope, url, extensionPath string) ([]prSessio
 		default:
 			return nil, errors.New("PR conversation lookup returned unknown evidence")
 		}
-		if _, err := time.Parse(time.RFC3339Nano, candidate.UpdatedAt); err != nil {
+		if strings.TrimSpace(candidate.Summary) == "" {
+			return nil, errors.New("PR conversation lookup returned an empty work summary")
+		}
+		if candidate.UpdatedAt.IsZero() {
 			return nil, errors.New("PR conversation lookup returned an invalid timestamp")
 		}
 		if seen[candidate.SessionID] {
@@ -102,7 +114,10 @@ func prResumeCommandError(operation string, err error) error {
 
 func choosePRSession(candidates []prSessionCandidate, input io.Reader, output io.Writer) (string, error) {
 	for index, candidate := range candidates {
-		if _, err := fmt.Fprintf(output, "  %d. %s — %s\n     %s in %q\n", index+1, candidate.Evidence, candidate.UpdatedAt, candidate.SessionID, candidate.CWD); err != nil {
+		summary := plainPRLabel(candidate.Summary)
+		updated := candidate.UpdatedAt.UTC().Format("Jan 2, 2006 15:04 UTC")
+		if _, err := fmt.Fprintf(output, "  %d. %s\n     %s · Updated %s\n     %s in %q\n",
+			index+1, summary, candidate.Evidence, updated, candidate.SessionID, candidate.CWD); err != nil {
 			return "", err
 		}
 	}
@@ -120,4 +135,13 @@ func choosePRSession(candidates []prSessionCandidate, input io.Reader, output io
 		}
 	}
 	return "", errors.New("PR resume cancelled; no conversation was opened")
+}
+
+func plainPRLabel(text string) string {
+	return strings.Map(func(character rune) rune {
+		if !unicode.IsPrint(character) {
+			return ' '
+		}
+		return character
+	}, text)
 }

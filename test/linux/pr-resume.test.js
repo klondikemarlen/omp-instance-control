@@ -325,7 +325,7 @@ test("when creation evidence belongs to another directory, lookup and revalidati
   assert.equal(revalidated, null)
 })
 
-test("when sibling worktrees contain PR work, shell lookup returns session identities without journal content", async (t) => {
+test("when sibling worktrees contain PR work, shell lookup returns identities and summaries without journal content", async (t) => {
   // Arrange
   const { bucket, cwd, env, root, scope } = await createFixture(t)
   const worktreeBucket = path.join(path.dirname(bucket), "-project-worktrees-fix")
@@ -360,9 +360,13 @@ test("when sibling worktrees contain PR work, shell lookup returns session ident
   await utimes(relatedJournal, relatedActivity, relatedActivity)
   await utimes(createdJournal, createdActivity, createdActivity)
   const ompStub = path.join(root, "fake-omp")
+  const decisions = [
+    { index: 0, kind: "reviewed", summary: "Found a race in expired lease handling" },
+    { index: 1, kind: "created", summary: "Opened the pull request" },
+  ]
   await writeJournalFile(
     ompStub,
-    `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '[{"index":0,"kind":"reviewed"},{"index":1,"kind":"created"}]'\n`,
+    `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${JSON.stringify(decisions)}'\n`,
     { mode: 0o700 }
   )
 
@@ -402,12 +406,14 @@ test("when sibling worktrees contain PR work, shell lookup returns session ident
       sessionId: relatedID,
       cwd: worktreeCwd,
       evidence: "Reviewed this pull request",
+      summary: "Found a race in expired lease handling",
       updatedAt: relatedActivity.toISOString(),
     },
     {
       sessionId: "creator",
       cwd,
       evidence: "Created this pull request",
+      summary: "Opened the pull request",
       updatedAt: createdActivity.toISOString(),
     },
   ])

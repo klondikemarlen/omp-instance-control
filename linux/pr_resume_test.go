@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
@@ -23,6 +24,41 @@ func TestFindPullRequestSessionReturnsSingleMatchWithoutTerminal(t *testing.T) {
 
 	if err != nil || id != target.SessionID {
 		t.Fatalf("lookup returned %q, err=%v; want %q", id, err, target.SessionID)
+	}
+}
+
+func TestPRResumeLookupProgressNamesThePullRequestAndOnlyNonDefaultProfiles(t *testing.T) {
+	for _, scenario := range []struct {
+		profile string
+		want    string
+	}{
+		{profile: "default", want: "Looking for saved conversations about example/project#116…\n"},
+		{profile: "work", want: "Looking for saved conversations about example/project#116 in profile work…\n"},
+	} {
+		t.Run(scenario.profile, func(t *testing.T) {
+			setPRResumeTerminal(t, true)
+			adapter := prepareFakePRLookup(t, t.TempDir(), scenario.profile, []prSessionCandidate{testPRCandidate()})
+			stderrPath := filepath.Join(t.TempDir(), "stderr")
+			stderr, err := os.Create(stderrPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := os.Stderr
+			os.Stderr = stderr
+			t.Cleanup(func() {
+				os.Stderr = original
+				stderr.Close()
+			})
+
+			if _, err := FindPullRequestSession(testPRResumeURL, scenario.profile, adapter); err != nil {
+				t.Fatal(err)
+			}
+
+			progress, err := os.ReadFile(stderrPath)
+			if err != nil || string(progress) != scenario.want {
+				t.Fatalf("lookup progress = %q, err=%v; want %q", progress, err, scenario.want)
+			}
+		})
 	}
 }
 
@@ -58,6 +94,7 @@ func TestFindPullRequestSessionChoosesAmongMultipleMatches(t *testing.T) {
 	target := testPRCandidate()
 	other := target
 	other.SessionID = "another-session"
+	other.Summary = "Added fixture coverage for expired sessions"
 	adapter := prepareFakePRLookup(t, t.TempDir(), "", []prSessionCandidate{other, target})
 
 	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
@@ -73,6 +110,7 @@ func TestFindPullRequestSessionCanCancelWhenMultipleCandidatesMatch(t *testing.T
 	target := testPRCandidate()
 	other := target
 	other.SessionID = "another-session"
+	other.Summary = "Added fixture coverage for expired sessions"
 	adapter := prepareFakePRLookup(t, t.TempDir(), "", []prSessionCandidate{other, target})
 
 	id, err := FindPullRequestSession(testPRResumeURL, "", adapter)
@@ -97,25 +135,47 @@ func TestPRLookupReportsEscapedHelperError(t *testing.T) {
 	}
 }
 
-func TestPRResumeChoiceShowsExactIDAndWorkEvidence(t *testing.T) {
-	creator := testPRCandidate()
-	related := prSessionCandidate{
-		SessionID: "different-019abcde-0192-7410-af2d-44ea96a1ba04",
-		CWD:       "/tmp/second-worktree",
-		Evidence:  "Reviewed this pull request",
-		UpdatedAt: "2026-12-02T08:42:01.123Z",
-	}
+func TestPRResumeChoiceLeadsWithSpecificWorkEvenInTheSameDirectoryAndRole(t *testing.T) {
+	earlier := testPRCandidate()
+	later := earlier
+	later.SessionID = "different-019abcde-0192-7410-af2d-44ea96a1ba04"
+	later.Summary = "Added fixture coverage for expired sessions"
+	later.UpdatedAt = time.Date(2026, time.December, 5, 8, 42, 1, 0, time.UTC)
 	var output bytes.Buffer
 
-	_, err := choosePRSession([]prSessionCandidate{creator, related}, strings.NewReader("2\n"), &output)
+	id, err := choosePRSession([]prSessionCandidate{earlier, later}, strings.NewReader("2\n"), &output)
 
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || id != later.SessionID {
+		t.Fatalf("chooser returned %q, err=%v; want %q", id, err, later.SessionID)
 	}
-	for _, detail := range []string{creator.SessionID, related.SessionID, creator.Evidence, related.Evidence, related.CWD, related.UpdatedAt} {
+	for _, detail := range []string{
+		"1. Fixed the reconnect loop after a session expired\n",
+		"2. Added fixture coverage for expired sessions\n",
+		"Created this pull request · Updated Dec 3, 2026 23:42 UTC",
+		"Created this pull request · Updated Dec 5, 2026 08:42 UTC",
+		`019abcde-0192-7410-af2d-44ea96a1ba04 in "/tmp/first-worktree"`,
+		`different-019abcde-0192-7410-af2d-44ea96a1ba04 in "/tmp/first-worktree"`,
+		"press Enter to cancel:",
+	} {
 		if !strings.Contains(output.String(), detail) {
 			t.Fatalf("choice did not show %q: %s", detail, &output)
 		}
+	}
+}
+
+func TestPRResumeChoiceKeepsUntrustedTextOnItsOwnLine(t *testing.T) {
+	candidate := testPRCandidate()
+	candidate.Summary = "Fixed\x1b[0m a crash\nat startup\u2028in the shell\u202e"
+	candidate.CWD = "/tmp/work\x1b\n\u202e"
+	var output bytes.Buffer
+
+	_, _ = choosePRSession([]prSessionCandidate{candidate}, strings.NewReader("\n"), &output)
+
+	menu := output.String()
+	if !strings.Contains(menu, "1. Fixed [0m a crash at startup in the shell") ||
+		!strings.Contains(menu, `"/tmp/work\x1b\n\u202e"`) ||
+		strings.ContainsAny(menu, "\x1b\u2028\u202e") {
+		t.Fatalf("choice shows unsafe or missing text: %q", menu)
 	}
 }
 
@@ -124,7 +184,8 @@ func testPRCandidate() prSessionCandidate {
 		SessionID: testPRSessionID,
 		CWD:       "/tmp/first-worktree",
 		Evidence:  "Created this pull request",
-		UpdatedAt: "2026-12-03T23:42:01.123Z",
+		Summary:   "Fixed the reconnect loop after a session expired",
+		UpdatedAt: time.Date(2026, time.December, 3, 23, 42, 1, 0, time.UTC),
 	}
 }
 
