@@ -181,7 +181,7 @@ func TestControlResumePassesOnlyTheSessionIDAndOptionalProfileToNativeOMP(t *tes
 			// Native OMP resolves the ID; the worktree need not exist.
 			finder := `#!/bin/sh
 printf '%s\n' "$4" > looked-up
-printf '%s\n' '[{"sessionId":"` + id + `","cwd":"/missing/worktree","evidence":"Worked on this pull request","updatedAt":"2026-12-03T23:42:01.123Z"}]'
+printf '%s\n' '[{"sessionId":"` + id + `","cwd":"/missing/worktree","evidence":"Worked on this pull request","summary":"Fixed the reconnect loop after a session expired","updatedAt":"2026-12-03T23:42:01.123Z"}]'
 `
 			if err := os.WriteFile("node", []byte(finder), 0700); err != nil {
 				t.Fatal(err)
