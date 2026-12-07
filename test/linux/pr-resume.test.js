@@ -958,32 +958,29 @@ test("when several sessions match, lookup shows dated evidence and returns the c
   const verificationTime = "2026-11-27T12:00:00.123Z"
   const implementationJournal = path.join(bucket, filename(matchingID))
   const verificationJournal = path.join(bucket, filename(otherID))
+  const fixRequest = userMessage(`Please fix the expiry race on ${prURL}.`)
+  fixRequest.timestamp = undefined
+  const fixReport = assistantStatus("Fixed the expiry race in the retry path.")
+  fixReport.timestamp = implementationTime
+  const verificationRequest = userMessage(`Verify the fix on ${prURL}.`)
+  verificationRequest.timestamp = "2026-11-31T12:00:00.123Z"
+  const verificationReport = assistantStatus("Reran the regression test; no changes made.")
+  verificationReport.timestamp = verificationTime
+  const unrelatedLog = creationResult("Log only")
+  unrelatedLog.timestamp = "2026-12-31T12:00:00.123Z"
+
   await writeFile(
     implementationJournal,
-    titledJournal(
-      title,
-      sessionHeader(matchingID, cwd),
-      { ...userMessage(`Please fix the expiry race on ${prURL}.`), timestamp: undefined },
-      {
-        ...assistantStatus("Fixed the expiry race in the retry path."),
-        timestamp: implementationTime,
-      }
-    )
+    titledJournal(title, sessionHeader(matchingID, cwd), fixRequest, fixReport)
   )
   await writeFile(
     verificationJournal,
     titledJournal(
       "PR#42: Verify the expiry race fix",
       sessionHeader(otherID, cwd),
-      {
-        ...userMessage(`Verify the fix on ${prURL}.`),
-        timestamp: "2026-11-31T12:00:00.123Z",
-      },
-      {
-        ...assistantStatus("Reran the regression test; no changes made."),
-        timestamp: verificationTime,
-      },
-      { ...creationResult("Log only"), timestamp: "2026-12-31T12:00:00.123Z" }
+      verificationRequest,
+      verificationReport,
+      unrelatedLog
     )
   )
   const fileTouch = new Date("2026-12-01T12:00:00.000Z")

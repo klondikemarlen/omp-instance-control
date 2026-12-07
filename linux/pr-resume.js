@@ -587,9 +587,10 @@ async function findEvidence(lines, lookup, header, titleMatchesPR) {
 
   const excerpts = conversation.finish()
   if (evidence === CREATE_EVIDENCE) {
+    const timestamp = journalTimestamp(creationTimestamp)
     excerpts.push({
       text: `Journal: a successful gh pr create result returned ${url}.`,
-      timestamp: journalTimestamp(creationTimestamp),
+      timestamp,
     })
   } else if (excerpts.length && conversation.inTargetWorktree) {
     excerpts.unshift({
@@ -656,10 +657,10 @@ function collectConversationEvidence({ repository, number }, cwd, titleMatchesPR
     },
     finish() {
       const excerpts = windows.flatMap(({ before, anchor, after }) => [before, anchor, after])
-      return [...new Set(excerpts.filter(Boolean))].map(({ text, timestamp }) => ({
-        text,
-        timestamp: journalTimestamp(timestamp),
-      }))
+      return [...new Set(excerpts.filter(Boolean))].map((excerpt) => {
+        const timestamp = journalTimestamp(excerpt.timestamp)
+        return { text: excerpt.text, timestamp }
+      })
     },
   }
 }

@@ -86,7 +86,8 @@ export default function registerPRResumePrompt(pi) {
         throw new Error("The saved conversation changed. Search again before resuming.")
       }
       signal?.throwIfAborted()
-      const result = { sessionId: current.sessionId, title: current.title ?? null }
+      const title = current.title ?? null
+      const result = { sessionId: current.sessionId, title }
       await finishLookup(resultFile, result, ctx)
       return result
     }
