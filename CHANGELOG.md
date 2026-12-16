@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.4.1 - 2026-12-16
+
+- Restart progress counts targets that close without restarting as exited, even without an exit plugin. A missing endpoint alone still leaves the restart pending.
+
 ## 5.4.0 - 2026-12-07
 
 - Shell PR resume prefers the most recently active conversation among comparable work and names the selected conversation before opening it. Unclear evidence or an unresolved tie still calls for your choice.
