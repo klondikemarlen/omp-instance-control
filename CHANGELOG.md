@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.4.2 - 2026-12-16
+
+- `ompi control version` now matches the installed Ubuntu package version.
+
 ## 5.4.1 - 2026-12-16
 
 - Restart progress counts targets that close without restarting as exited, even without an exit plugin. A missing endpoint alone still leaves the restart pending.
