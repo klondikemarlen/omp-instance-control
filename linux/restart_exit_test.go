@@ -13,10 +13,10 @@ import (
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
-const fakeExitOperation = "explicit exit 🚪"
+const fakeExitOperation = "restart before exit 🚪"
 
-func TestLaunchRetainsExactExplicitExits(t *testing.T) {
-	root, scope := prepareExitLaunch(t, "explicit", "")
+func TestLaunchRetainsExactExitsWithoutHandoff(t *testing.T) {
+	root, scope := prepareExitLaunch(t, "clean", "")
 	first := fakeExitInstanceID(1)
 	second := fakeExitInstanceID(2)
 
@@ -28,7 +28,7 @@ func TestLaunchRetainsExactExplicitExits(t *testing.T) {
 	}
 	calls := readInvocations(t, filepath.Join(root, "invocations.jsonl"))
 	if len(calls) != 2 {
-		t.Fatalf("explicit exit launched an extra child: %d invocations", len(calls))
+		t.Fatalf("clean exit launched an extra child: %d invocations", len(calls))
 	}
 	assertFakeRegistrationsRemoved(t, calls)
 
@@ -75,13 +75,34 @@ func TestLaunchRetainsExactExplicitExits(t *testing.T) {
 	}
 }
 
-func TestLaunchRejectsUnprovenExplicitExit(t *testing.T) {
+func TestLaunchConfirmsHangingUpAnAcceptedRestart(t *testing.T) {
+	root, scope := prepareExitLaunch(t, "hangup", "")
+	code, err := Launch([]string{"--no-tools"}, filepath.Join(root, "adapter.js"), "test")
+	if code != 128+int(syscall.SIGHUP) || err != nil {
+		t.Fatalf("hangup outcome = (%d, %v)", code, err)
+	}
+	calls := readInvocations(t, filepath.Join(root, "invocations.jsonl"))
+	if len(calls) != 1 {
+		t.Fatalf("hangup started a replacement: %d invocations", len(calls))
+	}
+
+	transport, err := NewTransport(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !transport.RestartExited(fakeExitInstanceID(1), fakeExitOperation) {
+		t.Fatal("the accepted restart remained pending after terminal hangup")
+	}
+}
+
+func TestLaunchRejectsUnprovenExit(t *testing.T) {
 	for _, scenario := range []struct {
 		mode     string
 		handoff  string
 		exitCode int
 		children int
 	}{
+		{mode: "no-acceptance", children: 1},
 		{mode: "stale-token", children: 1},
 		{mode: "wrong-binding", children: 1},
 		{mode: "public-marker", children: 1},
@@ -158,12 +179,12 @@ func fakeExitInstanceID(call int) string {
 	return fmt.Sprintf("%032x", call)
 }
 
-func writeFakeRestartExitIntent(t *testing.T, invocation fakeInvocation, launchDir, mode string) {
+func writeFakeAcceptedRestart(t *testing.T, invocation fakeInvocation, launchDir, mode string) {
 	t.Helper()
-	if mode == "handoff" && invocation.CallNumber != 1 {
+	if mode == "no-acceptance" || (mode == "handoff" && invocation.CallNumber != 1) {
 		return
 	}
-	intent := restartExitIntent{
+	accepted := acceptedRestart{
 		launchRegistration: launchRegistration{
 			Version:    protocol.Version,
 			Token:      invocation.Token,
@@ -175,12 +196,12 @@ func writeFakeRestartExitIntent(t *testing.T, invocation fakeInvocation, launchD
 	}
 	switch mode {
 	case "stale-token":
-		intent.Token = strings.Repeat("0", 32)
+		accepted.Token = strings.Repeat("0", 32)
 	case "wrong-binding":
-		intent.InstanceID = fakeExitInstanceID(invocation.CallNumber + 1)
+		accepted.InstanceID = fakeExitInstanceID(invocation.CallNumber + 1)
 	}
-	file := filepath.Join(launchDir, restartExitIntentFilename)
-	if err := WritePrivateJSON(file, intent); err != nil {
+	file := filepath.Join(launchDir, restartAcceptedFilename)
+	if err := WritePrivateJSON(file, accepted); err != nil {
 		t.Fatal(err)
 	}
 	switch mode {
@@ -192,6 +213,10 @@ func writeFakeRestartExitIntent(t *testing.T, invocation fakeInvocation, launchD
 		os.Exit(27)
 	case "signal":
 		if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+	case "hangup":
+		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -12,36 +12,36 @@ import (
 )
 
 const (
-	restartExitIntentFilename = "restart-exit-intent.json"
-	restartExitDirectory      = "restart-exits-v1"
-	restartExitTTL            = 24 * time.Hour
+	restartAcceptedFilename = "restart-accepted.json"
+	restartExitDirectory    = "restart-exits-v1"
+	restartExitTTL          = 24 * time.Hour
 )
 
 // Include our atomic writer's temp files so an interrupted write does not accumulate.
 var restartExitFilename = regexp.MustCompile(`^[a-f0-9]{32}-[a-f0-9]{64}\.json(\.[0-9]+\.[a-f0-9]{32}\.tmp)?$`)
 
-// recordRestartExitIntent in restart-diagnostics.js writes this launch-local marker.
-type restartExitIntent struct {
+// recordRestartAccepted in restart-diagnostics.js writes this launch-local marker.
+type acceptedRestart struct {
 	launchRegistration
 	OperationID string `json:"operationId"`
 }
 
-func readRestartExitIntent(path, token string, scope protocol.Scope, childPID int) restartExitIntent {
-	var intent restartExitIntent
-	if !readRestartJSON(path, &intent) || intent.Token != token || intent.Scope != scope.ID || intent.PID != childPID {
-		return restartExitIntent{}
+func readAcceptedRestart(path, token string, scope protocol.Scope, childPID int) acceptedRestart {
+	var accepted acceptedRestart
+	if !readRestartJSON(path, &accepted) || accepted.Token != token || accepted.Scope != scope.ID || accepted.PID != childPID {
+		return acceptedRestart{}
 	}
-	if !validRestartExitIdentity(intent.Version, intent.InstanceID, intent.OperationID) {
-		return restartExitIntent{}
+	if !validRestartExitIdentity(accepted.Version, accepted.InstanceID, accepted.OperationID) {
+		return acceptedRestart{}
 	}
 
-	// The intent must name an adapter binding registered by this exact child launch.
-	registrationPath := filepath.Join(filepath.Dir(path), launchRegistrationPrefix+intent.InstanceID+launchRegistrationSuffix)
+	// The operation must name an adapter binding registered by this exact child launch.
+	registrationPath := filepath.Join(filepath.Dir(path), launchRegistrationPrefix+accepted.InstanceID+launchRegistrationSuffix)
 	var registration launchRegistration
-	if !readRestartJSON(registrationPath, &registration) || registration != intent.launchRegistration {
-		return restartExitIntent{}
+	if !readRestartJSON(registrationPath, &registration) || registration != accepted.launchRegistration {
+		return acceptedRestart{}
 	}
-	return intent
+	return accepted
 }
 
 func validRestartExitIdentity(version int, instanceID, operationID string) bool {
@@ -68,8 +68,11 @@ func restartExitPath(directory, instanceID, operationID string) string {
 	return filepath.Join(directory, fmt.Sprintf("%s-%x.json", instanceID, digest))
 }
 
-// Only the launcher publishes a receipt, after clean reaping and finding no handoff.
-func publishRestartExit(scope protocol.Scope, intent restartExitIntent) {
+// Only the launcher publishes a receipt, after reaping the child and ruling out relaunch.
+func publishRestartExit(scope protocol.Scope, accepted acceptedRestart) {
+	if accepted.OperationID == "" {
+		return
+	}
 	transport, err := NewTransport(scope)
 	if err != nil {
 		return
@@ -78,10 +81,10 @@ func publishRestartExit(scope protocol.Scope, intent restartExitIntent) {
 	receipt := restartExitReceipt{
 		Version:     protocol.Version,
 		Scope:       scope.ID,
-		InstanceID:  intent.InstanceID,
-		OperationID: intent.OperationID,
+		InstanceID:  accepted.InstanceID,
+		OperationID: accepted.OperationID,
 	}
-	if WritePrivateJSON(restartExitPath(directory, intent.InstanceID, intent.OperationID), receipt) == nil {
+	if WritePrivateJSON(restartExitPath(directory, accepted.InstanceID, accepted.OperationID), receipt) == nil {
 		pruneRestartExits(directory, time.Now().Add(-restartExitTTL))
 	}
 }

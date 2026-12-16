@@ -207,7 +207,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 	handoffPath := filepath.Join(launchDir, "handoff.json")
 	observationPath := filepath.Join(launchDir, restartObservationFilename)
 	onlinePath := filepath.Join(launchDir, restartOnlineFilename)
-	exitIntentPath := filepath.Join(launchDir, restartExitIntentFilename)
+	acceptedPath := filepath.Join(launchDir, restartAcceptedFilename)
 	executable := os.Getenv(ompExecutableEnv)
 	if executable == "" {
 		executable = "omp"
@@ -286,7 +286,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		// a diagnostic marker left by a previous child if clearing it fails.
 		observationClear := clearRestartMarker(observationPath)
 		onlineClear := clearRestartMarker(onlinePath)
-		exitIntentClear := clearRestartMarker(exitIntentPath)
+		acceptedClear := clearRestartMarker(acceptedPath)
 
 		currentArgs := args
 		if resumeFile != "" {
@@ -346,9 +346,11 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		if !child.reaped {
 			return 1, errors.New("OMP child completion was not verified")
 		}
-		var exitIntent restartExitIntent
-		if exitIntentClear && child.emergency == nil && child.signal == 0 && child.code == 0 {
-			exitIntent = readRestartExitIntent(exitIntentPath, token, scope, child.pid)
+		terminalHangup := child.signal == syscall.SIGHUP
+		cleanExit := child.signal == 0 && child.code == 0
+		var accepted acceptedRestart
+		if acceptedClear && child.emergency == nil && (cleanExit || terminalHangup) {
+			accepted = readAcceptedRestart(acceptedPath, token, scope, child.pid)
 		}
 		if err := cleanupLaunchRegistrations(launchDir, token, scope, child.pid); err != nil {
 			if !childFailed {
@@ -356,7 +358,10 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			}
 			return 1, err
 		}
-		if child.emergency == nil && (child.signal != 0 || child.code != 0) {
+		if child.emergency == nil && !cleanExit {
+			if terminalHangup {
+				publishRestartExit(scope, accepted)
+			}
 			return child.code, nil
 		}
 		if restartArgsErr != nil {
@@ -383,11 +388,10 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		} else {
 			handoff, err = readHandoff(handoffPath, token)
 			if errors.Is(err, fs.ErrNotExist) {
-				if exitIntent.OperationID != "" {
-					publishRestartExit(scope, exitIntent)
-					return 0, nil
+				if accepted.OperationID == "" {
+					observer.observe("handoff-invalid", "handoff-missing", &child.code, 0)
 				}
-				observer.observe("handoff-invalid", "handoff-missing", &child.code, 0)
+				publishRestartExit(scope, accepted)
 				return 0, nil
 			}
 			if err != nil {
