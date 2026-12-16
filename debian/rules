@@ -1,5 +1,7 @@
 #!/usr/bin/make -f
 
+include /usr/share/dpkg/pkg-info.mk
+
 export GOCACHE := $(CURDIR)/debian/build/cache
 export GOMODCACHE := $(CURDIR)/debian/build/modules
 export GOPROXY := off
@@ -16,7 +18,8 @@ go_module_flags := -mod=readonly -modfile=$(build_modfile)
 	dh $@
 
 override_dh_auto_build: $(build_modfile)
-	CGO_ENABLED=0 go build $(go_module_flags) -trimpath -ldflags="-s -w -X main.version=5.4.0" -o debian/build/ompi ./cli/cmd/ompi
+	CGO_ENABLED=0 go build $(go_module_flags) -trimpath -ldflags="-s -w -X main.version=$(DEB_VERSION)" -o debian/build/ompi ./cli/cmd/ompi
+	test "$$(debian/build/ompi control version)" = "ompi $(DEB_VERSION)"
 
 override_dh_auto_test: $(build_modfile)
 	OMPI_USAGE=0 go test $(go_module_flags) ./...
