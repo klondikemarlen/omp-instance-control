@@ -17,8 +17,8 @@ import { PROTOCOL_VERSION } from "../protocol/index.js"
 // Keep the marker and snapshot formats in sync with restart_diagnostics.go.
 const OBSERVATION_MARKER = "restart-observation.json"
 const ONLINE_MARKER = "restart-online.json"
-// Keep this marker in sync with the launcher proof in restart_exit.go.
-const EXIT_INTENT_MARKER = "restart-exit-intent.json"
+// Keep the acceptance marker in sync with the launcher proof in restart_exit.go.
+const ACCEPTED_MARKER = "restart-accepted.json"
 const CANONICAL_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 export function recordRestartShutdownRequested(launch, requestId, previousInstanceId) {
@@ -44,11 +44,11 @@ export function recordRestartSuppressed(launch, requestId, previousInstanceId) {
   clearRestartObservation(launch)
 }
 
-// The launcher matches this intent to its reaped child and launch registration.
-export function recordRestartExitIntent(launch, operationId, instanceId) {
+// Persist correlation before acknowledging, even if the host never reaches teardown.
+export function recordRestartAccepted(launch, operationId, instanceId) {
   if (process.ppid !== launch.pid) return
 
-  writePrivateMarker(launch, EXIT_INTENT_MARKER, {
+  writePrivateMarker(launch, ACCEPTED_MARKER, {
     version: PROTOCOL_VERSION,
     token: launch.token,
     scope: launch.scope.id,
