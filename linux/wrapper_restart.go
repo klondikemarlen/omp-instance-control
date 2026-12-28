@@ -141,6 +141,10 @@ func execWrapperReplacement(
 		execStateTokenEnv: token,
 		execStateLockEnv:  strconv.Itoa(state.LockFD),
 	}
+	if restart.ResumeConversation.SessionID != "" {
+		updates["OMP_PROFILE"] = scope.Profile
+		updates["PI_CONFIG_DIR"] = scope.ConfigRoot
+	}
 	if scope.Profile == "default" && os.Getenv("PI_CODING_AGENT_DIR") != "" {
 		updates["PI_CODING_AGENT_DIR"] = scope.AgentDir
 	}
@@ -310,6 +314,13 @@ func validateWrapperExecState(state wrapperExecState, lockFD int) error {
 	scope, err := protocol.GetScope(profile, cwd)
 	if err != nil || scope != state.Scope {
 		return errors.New("configuration scope changed during native wrapper restart")
+	}
+	if expected := state.Restart.ResumeConversation; expected.SessionID != "" {
+		sessionID, valid, err := readLegacySessionID(state.SessionFile)
+		if err != nil || !valid || sessionID != expected.SessionID ||
+			expected.SessionFile != state.SessionFile || expected.CWD != state.CWD || len(state.Args) != 0 {
+			return errors.New("resume-only restart does not match the saved conversation")
+		}
 	}
 	if !validWrapperRestartCorrelation(state.Restart) {
 		return errors.New("restart correlation is invalid")

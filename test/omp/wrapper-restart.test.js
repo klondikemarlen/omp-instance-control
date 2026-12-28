@@ -4,7 +4,7 @@ import path from "node:path"
 import test from "node:test"
 
 import { createRequest } from "../../protocol/index.js"
-import { createRestartDirectoryFixture } from "./restart-directory-fixture.js"
+import { createRestartDirectoryFixture, observationFile } from "./restart-directory-fixture.js"
 
 async function replaceInstalledWrapper(executable) {
   const replacement = `${executable}.new`
@@ -19,6 +19,69 @@ async function materializeTranscript(sessionFile) {
     mode: 0o600,
   })
 }
+
+test("when parsed flag metadata is missing, ordinary restart settles but reconstruction refuses", async (t) => {
+  // Arrange
+  const fixture = await createRestartDirectoryFixture({
+    withInstalledWrapper: true,
+    supportsResumeOnlyRestart: true,
+    missingFlagMetadata: true,
+  })
+  t.after(() => fixture.close())
+  const { ctx, handlers, launchDirectory, record, transport } = fixture
+
+  // Act
+  const status = await transport.request(record, createRequest(record.instanceId, "status"))
+  const legacyRestart = await transport.request(record, createRequest(record.instanceId, "restart"))
+  assert.equal(fixture.shutdowns, 0)
+
+  const request = createRequest(record.instanceId, "restart-wrapper")
+  const result = await transport.request(record, request)
+  await fixture.shutdownRequested.promise
+  await handlers.get("session_shutdown")({}, ctx)
+
+  // Assert
+  const handoff = JSON.parse(await readFile(path.join(launchDirectory, "handoff.json"), "utf8"))
+  assert.equal(status.data.canRestart, true)
+  assert.equal(legacyRestart.error.code, "RESTART_ARGUMENTS_UNAVAILABLE")
+  assert.equal(result.data.operationId, request.requestId)
+  assert.equal(handoff.operationId, request.requestId)
+  assert.equal(handoff.resumeSessionId, "cwd-session")
+  assert.equal(handoff.sessionFile, fixture.sessionFile)
+  assert.equal(handoff.cwd, fixture.cwd)
+  assert.equal(fixture.shutdowns, 1)
+})
+
+test("when OMP opens a different transcript, the replacement never registers as online", async (t) => {
+  // Arrange
+  const previousInstanceId = "a".repeat(32)
+  const operationId = "c315370e-c987-4cbc-b974-42b614a62649"
+
+  // Act
+  const fixture = await createRestartDirectoryFixture({
+    supportsResumeOnlyRestart: true,
+    lastRestart: {
+      previousInstanceId,
+      operationId,
+      resumeConversation: {
+        sessionId: "original-session",
+        sessionFile: "/original/session.jsonl",
+        cwd: "/original/project",
+      },
+    },
+  })
+  t.after(() => fixture.close())
+
+  // Assert
+  assert.equal(fixture.shutdowns, 1)
+  assert.deepEqual(await fixture.transport.readRecords(), [])
+  const observation = JSON.parse(
+    await readFile(observationFile(fixture.scope, previousInstanceId), "utf8")
+  )
+  assert.equal(observation.operationId, operationId)
+  assert.equal(observation.stage, "replacement-failed")
+  assert.equal(observation.error, "replacement-session-mismatch")
+})
 
 test("when the installed wrapper changes, ordinary restart hands off without a pin", async () => {
   // Arrange

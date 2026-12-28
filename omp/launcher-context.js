@@ -104,7 +104,7 @@ export function writeRestartHandoff(
   operationId,
   instanceId,
   ctx,
-  { restartWrapper = false, nativeTarget, emergency = false } = {}
+  { restartWrapper = false, resumeOnly = false, nativeTarget, emergency = false } = {}
 ) {
   if (process.ppid !== launch.pid) {
     throw new ProtocolError("LAUNCHER_GONE", "The owning launcher is no longer attached.")
@@ -128,6 +128,7 @@ export function writeRestartHandoff(
     cwd: ctx.cwd,
   }
   if (restartWrapper) handoff.restartWrapper = true
+  if (resumeOnly) handoff.resumeSessionId = ctx.sessionManager.getSessionId()
   if (emergency) handoff.emergency = true
   if (nativeTarget) handoff.nativeTarget = nativeTarget
   writeLaunchHandoff(launch, handoff)

@@ -8,6 +8,7 @@ import { captureRecoveryCheckpoint } from "../linux/recovery.js"
 import {
   clearRestartObservation,
   recordReplacementOnline,
+  recordReplacementSessionMismatch,
   recordRestartAccepted,
   recordRestartShutdownRejected,
   recordRestartShutdownRequested,
@@ -145,6 +146,18 @@ async function readInstalledNativeTarget(launch, expectedTarget) {
   }
 
   return installedTarget
+}
+
+function isResumeOnlyRestart(launch, action) {
+  return launch.supportsResumeOnlyRestart === true && action === "restart-wrapper"
+}
+
+function matchesResumeConversation(expected, ctx) {
+  return (
+    expected.sessionId === ctx.sessionManager.getSessionId() &&
+    expected.sessionFile === ctx.sessionManager.getSessionFile() &&
+    expected.cwd === ctx.cwd
+  )
 }
 
 function isOriginContext(state, ctx, origin = state.restartOrigin) {
@@ -297,6 +310,13 @@ export default async function instanceControl(pi) {
     if (lastRestart?.emergencySessionId && !matchesEmergencyConversation(lastRestart, ctx)) {
       lastRestart = null
     }
+    if (lastRestart?.resumeConversation) {
+      const { resumeConversation, operationId, previousInstanceId } = lastRestart
+      lastRestart = null
+      if (matchesResumeConversation(resumeConversation, ctx)) {
+        lastRestart = { operationId, previousInstanceId }
+      }
+    }
 
     return {
       version: PROTOCOL_VERSION,
@@ -317,11 +337,14 @@ export default async function instanceControl(pi) {
     }
   }
 
-  async function writeRestoreSnapshot(state, ctx, { excludeRestoreId } = {}) {
+  async function writeRestoreSnapshot(state, ctx, { excludeRestoreId, resumeOnly } = {}) {
     if (!state.launch.restoreId) return
 
+    const launch = resumeOnly
+      ? { ...state.launch, restartError: undefined, resumeArgs: [] }
+      : state.launch
     try {
-      await captureRestoreSnapshot(state.launch.scope, state.launch, ctx)
+      await captureRestoreSnapshot(launch.scope, launch, ctx)
       await captureRecoveryCheckpoint(state.launch.scope, {
         reason: "automatic",
         excludeRestoreId,
@@ -519,6 +542,10 @@ export default async function instanceControl(pi) {
       const currentRecord = record(ctx)
       const sessionTitle = readSessionTitle(pi)
       const apiUnavailable = restartApiError(ctx) !== null
+      const launcherCanRestart =
+        state.launch.supportsResumeOnlyRestart === true
+          ? state.launch.canRestartWrapper === true
+          : !state.launch.restartError
       const canSend =
         !state.resumingPR &&
         !state.closing &&
@@ -537,7 +564,7 @@ export default async function instanceControl(pi) {
           canRestart:
             !state.resumingPR &&
             !hasMatchingExitRequest(state, ctx) &&
-            !state.launch.restartError &&
+            launcherCanRestart &&
             !apiUnavailable &&
             persistence === "persisted" &&
             directoryError === null,
@@ -588,7 +615,7 @@ export default async function instanceControl(pi) {
     if (process.ppid !== state.launch.pid) {
       throw new ProtocolError("LAUNCHER_GONE", "The owning launcher is no longer attached.")
     }
-    if (state.launch.restartError) {
+    if (state.launch.restartError && !isResumeOnlyRestart(state.launch, request.action)) {
       throw new ProtocolError("RESTART_ARGUMENTS_UNAVAILABLE", state.launch.restartError)
     }
 
@@ -700,12 +727,12 @@ export default async function instanceControl(pi) {
       // This read-only boundary is the documented parsed-flag compatibility decision.
       const flagValues = pi.runtime?.flagValues
       if (!(flagValues instanceof Map)) {
-        launch.restartError =
-          "OMP's parsed extension flags are unavailable; controlled restart is disabled, but normal OMP invocation is unchanged."
+        launch.restartError ??=
+          "OMP's parsed extension flags are unavailable; restarts that reconstruct startup arguments are disabled."
       } else {
         const shadow = launch.builtinFlags.find((name) => flagValues.has(name))
         if (shadow) {
-          launch.restartError = `Extension flag --${shadow} overrides a built-in OMP option used by this launch; controlled restart is disabled to prevent changed arguments or startup-message replay.`
+          launch.restartError ??= `Extension flag --${shadow} overrides a built-in OMP option used by this launch; restarts that reconstruct startup arguments are disabled to prevent startup-message replay.`
         }
       }
 
@@ -715,6 +742,13 @@ export default async function instanceControl(pi) {
         sessionFile: ctx.sessionManager.getSessionFile(),
         cwd: ctx.cwd,
         scopeId: scope.id,
+      }
+      const expected = launch.lastRestart?.resumeConversation
+      if (expected && (!matchesResumeConversation(expected, ctx) || scope.id !== launch.scope.id)) {
+        recordReplacementSessionMismatch(launch)
+        ctx.ui.notify("OMP did not reopen the requested restart conversation.", "error")
+        await ctx.shutdown()
+        return
       }
       if (
         launch.lastRestart?.emergencySessionId &&
@@ -802,6 +836,7 @@ export default async function instanceControl(pi) {
   pi.on("session_shutdown", async (_event, ctx) => {
     if (ctx.agent.kind !== "main") return
     if (runtime) {
+      let resumeOnlyHandoff = false
       try {
         const state = runtime
         if (isMainTerminal(ctx)) {
@@ -838,11 +873,14 @@ export default async function instanceControl(pi) {
           }
 
           if (persistence === "persisted") {
+            const resumeOnly = isResumeOnlyRestart(state.launch, state.pendingAction)
             writeRestartHandoff(state.launch, state.pending, state.instanceId, ctx, {
               restartWrapper: state.pendingAction === "restart-wrapper",
+              resumeOnly,
               emergency: state.pendingAction === "restart-now",
               nativeTarget: state.nativeTarget,
             })
+            resumeOnlyHandoff = resumeOnly
           }
         }
       } finally {
@@ -852,7 +890,10 @@ export default async function instanceControl(pi) {
           state.recordWrite = previousWrite
             .catch(() => {})
             .then(() =>
-              writeRestoreSnapshot(state, ctx, { excludeRestoreId: state.launch.restoreId })
+              writeRestoreSnapshot(state, ctx, {
+                excludeRestoreId: state.launch.restoreId,
+                resumeOnly: resumeOnlyHandoff,
+              })
             )
           await state.recordWrite
           await state.server.close()

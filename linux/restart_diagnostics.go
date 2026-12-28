@@ -98,6 +98,7 @@ func observeRestart(scope protocol.Scope, id restartRecord) restartObserver {
 	if !restartUUIDPattern.MatchString(id.OperationID) {
 		id.OperationID = fmt.Sprintf("%x", sha256.Sum256([]byte(id.OperationID)))
 	}
+	id.ResumeConversation = restartConversation{} // Diagnostics carry correlation, not transcript data.
 	return restartObserver{scope: scope, id: id}
 }
 

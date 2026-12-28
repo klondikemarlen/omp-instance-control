@@ -84,6 +84,14 @@ func preserveRestartRecovery(scope protocol.Scope, restoreID string, args []stri
 		Restart:         restartRecord{OperationID: handoff.OperationID, PreviousInstanceID: handoff.InstanceID},
 		SessionIdentity: sessionIdentity, CWDIdentity: cwdIdentity,
 	}
+	if handoff.ResumeSessionID != "" {
+		if handoff.ResumeSessionID != sessionID {
+			return "", errors.New("the transcript header does not match the resume-only handoff")
+		}
+		record.Restart.ResumeConversation = restartConversation{
+			SessionID: sessionID, SessionFile: session.SessionFile, CWD: session.CWD,
+		}
+	}
 	file := failedRestartPath(scope, handoff.OperationID)
 	if err := WritePrivateJSON(file, record); err != nil {
 		return "", err
@@ -200,8 +208,17 @@ func lockFailedRestartRecord(file string, expected failedRestartRecord, director
 func RecoverFailedRestart(file, extensionPath, nativeVersion string) (int, error) {
 	return recoverFailedRestart(file, stdinIsTerminal() && stdoutIsTerminal(), func(record failedRestartRecord, lock *os.File) (int, error) {
 		session := record.Session
-		return launchWithResume(session.ResumeArgs, extensionPath, nativeVersion, session.RestoreID, lock,
-			&resumeState{cwd: session.CWD, sessionFile: session.SessionFile, restart: record.Restart, recoveryFile: file})
+		resume := &resumeState{
+			cwd:          session.CWD,
+			sessionFile:  session.SessionFile,
+			restart:      record.Restart,
+			recoveryFile: file,
+		}
+		if record.Restart.ResumeConversation.SessionID != "" {
+			resume.observer = observeRestart(session.Scope, record.Restart)
+			resume.observer.observe("replacement-starting", "", nil, 0)
+		}
+		return launchWithResume(session.ResumeArgs, extensionPath, nativeVersion, session.RestoreID, lock, resume)
 	})
 }
 

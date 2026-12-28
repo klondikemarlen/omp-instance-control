@@ -28,6 +28,9 @@ func TestWrapperRestartHarness(t *testing.T) {
 	if os.Getenv(execStatePathEnv) == "" {
 		os.Args[0] = installed
 		args = []string{"--profile", "work", "--config", "settings.json", "--restore=original-session", "--system-prompt=--restore", "initial prompt"}
+		if os.Getenv("OMPI_TEST_RESUME_ONLY") != "" {
+			args = append([]string{"--custom", "ambiguous value"}, args...)
+		}
 		// Keep the production exec path and argv0, selecting only this test after exec.
 		execWrapperProcess = func(path string, argv, env []string) error {
 			return syscall.Exec(path, append(argv, "-test.run=^TestWrapperRestartHarness$"), env)
@@ -149,6 +152,58 @@ func TestWrapperRestartExecutesAtomicallyReplacedBinaryAndRetainsOwnership(t *te
 	correlation := second.Launch["lastRestart"].(map[string]any)
 	if correlation["operationId"] != "operation-123" || correlation["previousInstanceId"] != "00000000000000000000000000000001" {
 		t.Fatalf("replacement lost restart correlation: %#v", correlation)
+	}
+}
+
+func TestResumeOnlyWrapperRestartDiscardsAmbiguousStartupArgs(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "current-project")
+	if err := os.Mkdir(cwd, 0700); err != nil {
+		t.Fatal(err)
+	}
+	session := filepath.Join(root, "session.jsonl")
+	const sessionID = "resume-only-session"
+	if err := os.WriteFile(session, []byte(`{"type":"session","id":"`+sessionID+`"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(root, "invocations.jsonl")
+	prepareFakeOMP(t, root, logPath, session, cwd, "valid")
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(root, "ompi")
+	if err := os.Link(binary, installed); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMPI_TEST_WRAPPER_ROOT", root)
+	t.Setenv("OMPI_TEST_WRAPPER_PATH", installed)
+	t.Setenv("OMPI_TEST_RESTART_WRAPPER", "1")
+	t.Setenv("OMPI_TEST_RESUME_ONLY", sessionID)
+	t.Setenv("OMP_PROFILE", "different")
+	process := exec.Command(binary, "-test.run=^TestWrapperRestartHarness$")
+	process.Dir = root
+	if output, err := process.CombinedOutput(); err != nil {
+		t.Fatalf("resume-only replacement failed: %v\n%s", err, output)
+	}
+
+	calls := readInvocations(t, logPath)
+	if len(calls) != 2 {
+		t.Fatalf("resume-only restart produced %d invocations; want two", len(calls))
+	}
+	first, replacement := calls[0], calls[1]
+	if _, refused := first.Launch["restartError"]; !refused {
+		t.Fatal("first launch did not detect ambiguous startup arguments")
+	}
+	wantArgs := []string{"-e", filepath.Join(root, "adapter.js"), "-r", session}
+	if !reflect.DeepEqual(replacement.Args, wantArgs) || replacement.CWD != cwd ||
+		!reflect.DeepEqual(first.Launch["scope"], replacement.Launch["scope"]) {
+		t.Fatalf("replacement did not preserve only the original scope, transcript and current cwd: %#v", replacement)
+	}
+	lastRestart := replacement.Launch["lastRestart"].(map[string]any)
+	expected := map[string]any{"sessionId": sessionID, "sessionFile": session, "cwd": cwd}
+	if !reflect.DeepEqual(lastRestart["resumeConversation"], expected) || lastRestart["operationId"] != "operation-123" {
+		t.Fatalf("replacement was not bound to the exact conversation and operation: %#v", lastRestart)
 	}
 }
 
