@@ -132,6 +132,14 @@ Notification-only updates require the 0.18.0 or newer adapter to be loaded. Inst
 
 `ompi control list --json` and `/ompi list --json` distinguish the running native version, installed version, and update state under `data.native`. An `available` update has not been applied. If a package upgrade replaces `ompi` while a normal restart is waiting, the launcher opens the executable at its original installed path after OMP exits and runs that image. This requires a session running the 2.1.1 or newer wrapper and adapter. Older sessions can still need the printed `ompi control recover` command if the installed image changes during restart.
 
+**Upgrading a Terminal That Refuses Restart:** If a running terminal reports that parsed extension flags are unavailable, installing 5.4.3 does not change that terminal's launcher or adapter. A native OMP `/restart` or an adapter reload alone does not replace the old launcher. List the running version, working directory, and saved transcript before closing anything:
+
+```bash
+ompi control list --query "[?status=='online'].{id:record.instanceId,running:data.native.runningVersion,cwd:data.cwd,sessionFile:data.sessionFile}"
+```
+
+For each affected terminal with a saved transcript, let its work finish and exit normally. From its listed working directory and the same profile/config root, run `ompi -r '/path/to/saved-transcript.jsonl'` with its listed `sessionFile`. Use the same `--profile NAME` if it was launched with a named profile. Confirm the reopened conversation and `data.native.runningVersion` before using `ompi control restart all` again. If there is no saved transcript, don't close that terminal expecting to resume it.
+
 Existing terminals must first adopt a capable 0.16.0 launcher and adapter through a manual scoped restart. Launchers from before 0.11.0 require one fresh `ompi` launch: they cannot acquire native replacement merely by reloading their adapter. Unsupported targets refuse restart before shutdown rather than falling back to OMP-only restart; a batch retains each target's refusal while independently restarting supported peers. Ordinary unwrapped OMP can control managed peers but cannot restart itself through `ompi`.
 
 From OMP with the plugin loaded:
@@ -161,9 +169,9 @@ Run `ompi control cleanup` (or `/ompi cleanup`) to retire old registrations in t
 
 Default cleanup output summarizes removed, retained, and failed registrations, with details for removals and failures. Retained registrations have live or uncertain owners; use `--json` for their complete safety reasons. Cleanup does not stop a live terminal, cancel an accepted restart, or make a busy session settle.
 
-Use `--` before flag-shaped initial messages. Initial messages and startup session actions are never replayed after a controlled restart. For custom string-valued extension flags, use `--custom=value`; for custom boolean flags before a message, separate the message with `--`. An unknown bare flag followed by a non-flag token, a missing string value, or a flag-looking spaced string value makes controlled restart unavailable. Use `--system-prompt=--literal` for a flag-shaped string value. Initial OMP invocation still passes through unchanged.
+Ordinary managed `restart` and `restart all` on 5.4.3 or newer reopen the exact saved conversation in the current working directory and profile/config root. They do not reconstruct startup arguments or depend on the parsed extension-flag map.
 
-The wrapper does not register or shadow OMP flags. A parsed extension value sharing a built-in option used by the launch makes controlled restart unavailable rather than guessing its parsing or changing the original invocation. Ordinary spaced options such as `--model MODEL` remain supported.
+Initial OMP invocation still passes through unchanged. Use `--` before flag-shaped initial messages, and `--custom=value` for custom string-valued extension flags. Paths that reconstruct startup arguments, including `restart … now` and legacy restarts, can refuse if an argument is ambiguous or an extension shadows a built-in used by the launch. See the [parsed-flag compatibility decision](CONCEPTS.md#parsed-extension-flag-compatibility-decision).
 
 ### Measuring Local Feature Use
 
@@ -277,7 +285,7 @@ The legacy importer was removed in 2.0. Original helper files are left untouched
 - `failed` reports explicit rejection, including an ephemeral session, invalid transcript path, or no matching target. `unreachable` means a missing/refused endpoint; `unknown` means acknowledgement was inconclusive. Requests are never automatically replayed.
 - Normal `/exit`, unsuccessful child exit, and termination signals do not relaunch. Handoffs are validated and consumed once after successful child exit.
 - Relaunch resumes the actual current session file and cwd, not the original selector. Original configuration paths and relative default-profile agent-directory overrides remain anchored across directory changes.
-- Restart admission checks OMP's private parsed extension-flag map read-only at `session_start`. Missing metadata or a parsed built-in collision refuses restart before shutdown. This map is not a registry: unused no-default flags may be absent. Generated restart uses the unshadowable `-r` alias and the child's process cwd, not injectable long options. The explicit compatibility dependency was verified on OMP 18.8.7 and audited on 18.12.2; it does not mutate flags or replace public lifecycle APIs.
+- Ordinary restart uses OMP's `-r` alias with the saved transcript and the child's current working directory. Only [paths that reconstruct startup arguments](CONCEPTS.md#parsed-extension-flag-compatibility-decision) require the parsed extension-flag check before shutdown.
 - Private same-user Unix sockets and discovery records live under `$XDG_RUNTIME_DIR/omp-instance-control`, or `/tmp/omp-instance-control-<uid>` when unset. Unsafe permissions, symlinks, and overlong socket paths fail explicitly.
 - Before publishing an endpoint, the adapter writes a private token-bound ownership handoff. After reaping its child, the wrapper removes only that launch's unchanged registration/socket, including after abnormal child exit. It preserves mismatched identities and unsafe files. Explicit `ompi control cleanup` can retire legacy registrations or records left by a crashed wrapper only when owner absence and endpoint failure are both confirmed; connection failure or PID reuse alone is not enough. Same-user IPC is not a sandbox against other programs running as your account.
 
