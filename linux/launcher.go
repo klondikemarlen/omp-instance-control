@@ -310,7 +310,11 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		}
 		childArgs = append(childArgs, currentArgs...)
 		if resumeFile != "" {
-			childArgs = append(childArgs, "-r", resumeFile)
+			if restart != nil && restart.ResumeConversation.SessionID != "" {
+				childArgs = append(childArgs, "--session-dir="+filepath.Dir(resumeFile), "-r", restart.ResumeConversation.SessionID)
+			} else {
+				childArgs = append(childArgs, "-r", resumeFile)
+			}
 		}
 		childSettings := map[string]string{
 			launchDirectoryEnv: launchDir,

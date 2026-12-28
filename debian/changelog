@@ -1,3 +1,9 @@
+omp-instance-control (5.4.4) resolute; urgency=medium
+
+  * Use native UUID resume for ordinary managed restarts.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 28 Dec 2026 16:07:38 -0700
+
 omp-instance-control (5.4.3) resolute; urgency=medium
 
   * Restore ordinary restart on OMP 19.8.15 by resuming the saved session.

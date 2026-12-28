@@ -162,7 +162,7 @@ func TestResumeOnlyWrapperRestartDiscardsAmbiguousStartupArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := filepath.Join(root, "session.jsonl")
-	const sessionID = "resume-only-session"
+	const sessionID = "01a23e24-f8ee-7289-9dd6-c861aac3ee73"
 	if err := os.WriteFile(session, []byte(`{"type":"session","id":"`+sessionID+`"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestResumeOnlyWrapperRestartDiscardsAmbiguousStartupArgs(t *testing.T) {
 	if _, refused := first.Launch["restartError"]; !refused {
 		t.Fatal("first launch did not detect ambiguous startup arguments")
 	}
-	wantArgs := []string{"-e", filepath.Join(root, "adapter.js"), "-r", session}
+	wantArgs := []string{"-e", filepath.Join(root, "adapter.js"), "--session-dir=" + root, "-r", sessionID}
 	if !reflect.DeepEqual(replacement.Args, wantArgs) || replacement.CWD != cwd ||
 		!reflect.DeepEqual(first.Launch["scope"], replacement.Launch["scope"]) {
 		t.Fatalf("replacement did not preserve only the original scope, transcript and current cwd: %#v", replacement)
