@@ -214,6 +214,7 @@ func TestHandoffNativeTargetRequiresAutomaticWrapperRestart(t *testing.T) {
 type fakeInvocation struct {
 	Args       []string       `json:"args"`
 	CWD        string         `json:"cwd"`
+	ConfigDir  string         `json:"configDir"`
 	Token      string         `json:"token"`
 	Launch     map[string]any `json:"launch"`
 	CallNumber int            `json:"callNumber"`
@@ -253,7 +254,10 @@ func TestFakeOMPChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := fakeInvocation{Args: args, CWD: cwd, Token: os.Getenv(launchTokenEnv), Launch: launch, CallNumber: callNumber}
+	entry := fakeInvocation{
+		Args: args, CWD: cwd, ConfigDir: os.Getenv("PI_CONFIG_DIR"),
+		Token: os.Getenv(launchTokenEnv), Launch: launch, CallNumber: callNumber,
+	}
 	encoded, err := json.Marshal(entry)
 	if err != nil {
 		t.Fatal(err)

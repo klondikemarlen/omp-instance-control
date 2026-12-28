@@ -181,6 +181,7 @@ func TestResumeOnlyWrapperRestartDiscardsAmbiguousStartupArgs(t *testing.T) {
 	t.Setenv("OMPI_TEST_RESTART_WRAPPER", "1")
 	t.Setenv("OMPI_TEST_RESUME_ONLY", sessionID)
 	t.Setenv("OMP_PROFILE", "different")
+	t.Setenv("PI_CONFIG_DIR", ".omp-test-config")
 	process := exec.Command(binary, "-test.run=^TestWrapperRestartHarness$")
 	process.Dir = root
 	if output, err := process.CombinedOutput(); err != nil {
@@ -199,6 +200,9 @@ func TestResumeOnlyWrapperRestartDiscardsAmbiguousStartupArgs(t *testing.T) {
 	if !reflect.DeepEqual(replacement.Args, wantArgs) || replacement.CWD != cwd ||
 		!reflect.DeepEqual(first.Launch["scope"], replacement.Launch["scope"]) {
 		t.Fatalf("replacement did not preserve only the original scope, transcript and current cwd: %#v", replacement)
+	}
+	if replacement.ConfigDir != ".omp-test-config" {
+		t.Fatalf("replacement PI_CONFIG_DIR = %q, want original home-relative input", replacement.ConfigDir)
 	}
 	lastRestart := replacement.Launch["lastRestart"].(map[string]any)
 	expected := map[string]any{"sessionId": sessionID, "sessionFile": session, "cwd": cwd}
