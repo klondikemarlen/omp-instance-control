@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the original OMP config directory setting on restart so OMP can restore the saved model from the same configuration.
+
 - Ordinary managed restart uses OMP's native UUID resume, with lookup scoped to the saved transcript directory.
 
 - Restore `ompi control restart` and `restart all` on OMP 19.8.15. Ordinary restart lets OMP settle and resumes the saved conversation in the same directory and profile without replaying startup arguments.
