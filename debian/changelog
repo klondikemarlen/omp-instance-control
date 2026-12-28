@@ -1,3 +1,9 @@
+omp-instance-control (5.4.3) resolute; urgency=medium
+
+  * Restore ordinary restart on OMP 19.8.15 by resuming the saved session.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 28 Dec 2026 15:05:43 -0700
+
 omp-instance-control (5.4.2) resolute; urgency=medium
 
   * Make the installed ompi report the Ubuntu package version.
