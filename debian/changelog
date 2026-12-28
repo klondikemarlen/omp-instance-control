@@ -1,3 +1,9 @@
+omp-instance-control (5.4.5) resolute; urgency=medium
+
+  * Preserve OMP's config directory input across managed restart.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Mon, 28 Dec 2026 16:29:21 -0700
+
 omp-instance-control (5.4.4) resolute; urgency=medium
 
   * Use native UUID resume for ordinary managed restarts.

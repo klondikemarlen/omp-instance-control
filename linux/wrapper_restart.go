@@ -143,7 +143,6 @@ func execWrapperReplacement(
 	}
 	if restart.ResumeConversation.SessionID != "" {
 		updates["OMP_PROFILE"] = scope.Profile
-		updates["PI_CONFIG_DIR"] = scope.ConfigRoot
 	}
 	if scope.Profile == "default" && os.Getenv("PI_CODING_AGENT_DIR") != "" {
 		updates["PI_CODING_AGENT_DIR"] = scope.AgentDir
