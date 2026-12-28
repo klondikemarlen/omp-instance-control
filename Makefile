@@ -1,4 +1,4 @@
-VERSION := 5.4.3
+VERSION := 5.4.4
 GO ?= go
 
 .PHONY: build test clean
