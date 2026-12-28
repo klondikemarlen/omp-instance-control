@@ -164,15 +164,21 @@ An isolated OMP 18.12.2 launch with the installed 0.8.1 wrapper verified gracefu
 
 The launcher does not duplicate OMP's settlement predicate, abort tools, kill sibling instances, inject lifecycle keystrokes, or import private OMP internals.
 
+### Resume-Only Restart Decision
+
+An ordinary managed `restart` or `restart all` without `now` means settle and exit through OMP, then reopen the exact saved transcript in the same terminal, working directory, and profile/config root. Relaunch with only the arguments needed to load the managed adapter and select the transcript via `-r`. Do not reconstruct the original launch command or carry its startup arguments into the replacement. Because this path doesn't reinterpret startup arguments, it does not need OMP's parsed extension-flag metadata. Confirm completion only when the matching fresh managed instance is online.
+
+This decision specifies the behavior tracked in [#197](https://github.com/klondikemarlen/omp-instance-control/issues/197), not behavior already available in released builds. It does not revise emergency `now`, recovery, or other paths that reconstruct launch arguments.
+
 ### Parsed Extension-Flag Compatibility Decision
 
-Preserve normal spaced OMP arguments and keep the wrapper additive. The wrapper does not register built-in flags. OMP permits extensions to override their names; for example, a boolean extension flag named `plan` makes `--plan "startup prompt"` submit that text instead of consuming it as the built-in value.
+This guard applies to paths that reconstruct startup arguments, including the ordinary restart implementation until the resume-only path replaces it. Preserve normal spaced OMP arguments and keep the wrapper additive. The wrapper does not register built-in flags. OMP permits extensions to override their names; for example, a boolean extension flag named `plan` makes `--plan "startup prompt"` submit that text instead of consuming it as the built-in value.
 
 Public `getFlag()` only sees flags registered by the calling extension, not other plugins; this was originally verified on 18.8.7 and rechecked on 18.12.2. The explicit compatibility decision is to read the private `pi.runtime.flagValues` map at `session_start`, without modifying it or registering observer flags. The [host implementation](https://github.com/can1357/oh-my-pi/blob/v18.12.2/packages/coding-agent/src/extensibility/extensions/loader.ts) owns this parsed map. If its shape is unavailable, or it contains an extension value for a built-in name used by the launch, refuse controlled restart before shutdown. Same-type collisions are rejected too: value type alone does not prove identical parsing or path semantics.
 
 The map contains values, not every registration: unused flags without defaults are absent. Do not treat absence as proof that a flag name is unregistered. The wrapper loads its adapter with `-e` (or an inline trusted-extension option), resumes through OMP's `-r` alias, and sets the child's actual process cwd after removing the original cwd selector. Short options are not extension-shadowable in the verified host parser. Reject incomplete or flag-looking spaced string values; inline values keep consumption explicit without changing normal spaced options such as `--model MODEL`.
 
-This is a private metadata dependency, not a supported host API. Lifecycle actions still use public `ctx.shutdown()`. Remove the guard when OMP supplies public parsed-flag metadata or owns restart argument selection; do not extend the exception to other internals.
+This is a private metadata dependency, not a supported host API. Lifecycle actions still use public `ctx.shutdown()`. Paths that still reconstruct startup arguments keep the guard until OMP supplies public parsed-flag metadata or owns restart argument selection. Do not extend the exception to other internals.
 
 `ompi` is an additive native wrapper, not a replacement OMP runtime. Standard commands and arguments pass to the installed `omp`; the reserved `control` namespace provides additional control and recovery interfaces, while `/ompi` exposes them directly inside OMP. The JavaScript adapter remains host-loaded package data. Temporary relaunch/argv, adapter, and discovery responsibilities have separate [upstream removal criteria](README.md#temporary-ownership-and-upstream-removal). Remove each when the corresponding supported OMP contract preserves its invariants; remove the wrapper entirely when standard OMP covers the complete outcome.
 
