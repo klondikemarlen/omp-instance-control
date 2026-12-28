@@ -40,29 +40,38 @@ type launchRecord struct {
 	CanRestartWrapper                 bool                  `json:"canRestartWrapper"`
 	CanFreshLaunch                    bool                  `json:"canFreshLaunch,omitempty"`
 	SupportsInstalledWrapperSelection bool                  `json:"supportsInstalledWrapperSelection"`
+	SupportsResumeOnlyRestart         bool                  `json:"supportsResumeOnlyRestart"`
 	Native                            *nativeImage          `json:"native,omitempty"`
 	EmergencyInstanceID               string                `json:"emergencyInstanceId,omitempty"`
 }
 
 type restartRecord struct {
-	OperationID          string `json:"operationId"`
-	PreviousInstanceID   string `json:"previousInstanceId"`
-	EmergencySessionID   string `json:"emergencySessionId,omitempty"`
-	EmergencySessionFile string `json:"emergencySessionFile,omitempty"`
-	EmergencyCWD         string `json:"emergencyCwd,omitempty"`
+	OperationID          string              `json:"operationId"`
+	PreviousInstanceID   string              `json:"previousInstanceId"`
+	EmergencySessionID   string              `json:"emergencySessionId,omitempty"`
+	EmergencySessionFile string              `json:"emergencySessionFile,omitempty"`
+	EmergencyCWD         string              `json:"emergencyCwd,omitempty"`
+	ResumeConversation   restartConversation `json:"resumeConversation,omitzero"`
+}
+
+type restartConversation struct {
+	SessionID   string `json:"sessionId"`
+	SessionFile string `json:"sessionFile"`
+	CWD         string `json:"cwd"`
 }
 
 type handoffRecord struct {
-	Version        int                    `json:"version"`
-	Token          string                 `json:"token"`
-	OperationID    string                 `json:"operationId"`
-	InstanceID     string                 `json:"instanceId"`
-	Emergency      bool                   `json:"emergency,omitempty"`
-	SessionFile    string                 `json:"sessionFile"`
-	CWD            string                 `json:"cwd"`
-	RestartWrapper bool                   `json:"restartWrapper,omitempty"`
-	NativeTarget   *protocol.NativeTarget `json:"nativeTarget,omitempty"`
-	FreshLaunch    *freshLaunchHandoff    `json:"freshLaunch,omitempty"`
+	Version         int                    `json:"version"`
+	Token           string                 `json:"token"`
+	OperationID     string                 `json:"operationId"`
+	InstanceID      string                 `json:"instanceId"`
+	Emergency       bool                   `json:"emergency,omitempty"`
+	SessionFile     string                 `json:"sessionFile"`
+	CWD             string                 `json:"cwd"`
+	RestartWrapper  bool                   `json:"restartWrapper,omitempty"`
+	ResumeSessionID string                 `json:"resumeSessionId,omitempty"`
+	NativeTarget    *protocol.NativeTarget `json:"nativeTarget,omitempty"`
+	FreshLaunch     *freshLaunchHandoff    `json:"freshLaunch,omitempty"`
 }
 
 // Launch runs upstream OMP as a foreground child, loading the public control
@@ -257,6 +266,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			CanRestartWrapper:                 canRestartWrapper,
 			CanFreshLaunch:                    restartArgsErr == nil,
 			SupportsInstalledWrapperSelection: true,
+			SupportsResumeOnlyRestart:         true,
 			Native:                            nativeMetadata,
 		}
 		if restartArgsErr != nil && restart == nil {
@@ -316,9 +326,11 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 		}
 		fresh = false
 		child, err := superviseChild(executable, childArgs, childCWD, childEnv, signals, inheritedFiles, emergency)
+		replacementMismatch := restart != nil && restart.ResumeConversation.SessionID != "" &&
+			pendingReplacement.saw("replacement-failed")
 		if pendingReplacement.id.OperationID != "" {
 			online := onlineClear && readRestartMarker(onlinePath) == pendingReplacement.id
-			if !online && !pendingReplacement.saw("replacement-online") {
+			if !online && !replacementMismatch && !pendingReplacement.saw("replacement-online") {
 				if !pendingReplacement.observeChildFailure("replacement-failed", child, err) {
 					pendingReplacement.observe("replacement-exited", "", &child.code, 0)
 				}
@@ -358,15 +370,14 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			}
 			return 1, err
 		}
+		if replacementMismatch {
+			return 1, errors.New("OMP did not reopen the requested restart conversation")
+		}
 		if child.emergency == nil && !cleanExit {
 			if terminalHangup {
 				publishRestartExit(scope, accepted)
 			}
 			return child.code, nil
-		}
-		if restartArgsErr != nil {
-			observer.observe("handoff-invalid", "restart-arguments", &child.code, 0)
-			return 0, nil
 		}
 		var handoff handoffRecord
 		if child.emergency != nil {
@@ -402,6 +413,10 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 				return 0, nil // A revoked grace handoff cannot act as an ordinary restart.
 			}
 		}
+		if restartArgsErr != nil && handoff.ResumeSessionID == "" {
+			observer.observe("handoff-invalid", "restart-arguments", &child.code, 0)
+			return 0, nil
+		}
 		if handoff.FreshLaunch != nil {
 			if err := validateFreshLaunchHandoff(handoff, child); err != nil {
 				return 1, err
@@ -435,12 +450,19 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			}
 			observer = observeRestart(scope, *restart)
 		}
+		nextArgs := restartArgs
+		if handoff.ResumeSessionID != "" {
+			nextArgs = []string{}
+			restart.ResumeConversation = restartConversation{
+				SessionID: handoff.ResumeSessionID, SessionFile: handoff.SessionFile, CWD: handoff.CWD,
+			}
+		}
 		if err := validateSessionAndCWD(handoff.SessionFile, handoff.CWD); err != nil {
 			observer.observe("handoff-invalid", "handoff-session", &child.code, 0)
 			return 1, err
 		}
 		observer.observe("handoff-validated", "", &child.code, 0)
-		nextRecoveryFile, recoveryError := preserveRestartRecovery(scope, restoreID, restartArgs, handoff)
+		nextRecoveryFile, recoveryError := preserveRestartRecovery(scope, restoreID, nextArgs, handoff)
 		if recoveryError != nil && recoveryFile != "" {
 			observer.observe("replacement-failed", "recovery-preserve", nil, 0)
 			return 1, fmt.Errorf("preserve next restart recovery record: %w", recoveryError)
@@ -475,7 +497,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 				observer.observe("replacement-failed", "wrapper-unavailable", nil, 0)
 				return 1, fmt.Errorf("cannot restart the native wrapper: installed executable is unavailable or unusable: %s", wrapperExecutable)
 			}
-			if err := execWrapperReplacement(launchDir, wrapperExecutable, scope, restartArgs, cwd, resumeFile, restart, restoreID, restoreLock, handoff.NativeTarget); err != nil {
+			if err := execWrapperReplacement(launchDir, wrapperExecutable, scope, nextArgs, cwd, resumeFile, restart, restoreID, restoreLock, handoff.NativeTarget); err != nil {
 				observer.observe("replacement-failed", "wrapper-exec", nil, 0)
 				return 1, err
 			}
@@ -691,7 +713,8 @@ func validateHandoff(handoff handoffRecord) error {
 		Version: handoff.Version, InstanceID: handoff.InstanceID,
 		RequestID: handoff.OperationID, Action: action, NativeTarget: handoff.NativeTarget,
 	}
-	if protocol.ValidateRequest(request) != nil || !filepath.IsAbs(handoff.SessionFile) || !filepath.IsAbs(handoff.CWD) {
+	if protocol.ValidateRequest(request) != nil || !filepath.IsAbs(handoff.SessionFile) || !filepath.IsAbs(handoff.CWD) ||
+		(handoff.ResumeSessionID != "" && (!handoff.RestartWrapper || handoff.Emergency)) {
 		return errors.New("invalid restart handoff; refusing to resume")
 	}
 	return nil

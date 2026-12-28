@@ -16,6 +16,8 @@ export async function createRestartDirectoryFixture({
   withInstalledWrapper = false,
   ompVersion,
   supportsInstalledWrapperSelection,
+  supportsResumeOnlyRestart,
+  missingFlagMetadata = false,
 } = {}) {
   const root = fixtureRoot ?? (await mkdtemp(path.join(tmpdir(), "ic-cwd-")))
   const cwd = path.join(root, "project")
@@ -59,6 +61,7 @@ export async function createRestartDirectoryFixture({
     extensionPath: fileURLToPath(new URL("../../omp/index.js", import.meta.url)),
     canRestartWrapper: true,
     supportsInstalledWrapperSelection,
+    supportsResumeOnlyRestart,
     native,
     lastRestart,
     builtinFlags: [],
@@ -108,6 +111,7 @@ export async function createRestartDirectoryFixture({
     },
   }
   const extension = createExtensionApi(createEventBus(), handlers)
+  if (missingFlagMetadata) delete extension.api.runtime
   if (ompVersion !== undefined) {
     extension.api.pi.VERSION = ompVersion
   }

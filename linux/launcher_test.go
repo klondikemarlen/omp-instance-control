@@ -331,6 +331,9 @@ func TestFakeOMPChild(t *testing.T) {
 		if os.Getenv("OMPI_TEST_RESTART_WRAPPER") == "1" {
 			handoff["restartWrapper"] = true
 		}
+		if sessionID := os.Getenv("OMPI_TEST_RESUME_ONLY"); sessionID != "" {
+			handoff["resumeSessionId"] = sessionID
+		}
 		handoffBytes, _ := json.Marshal(handoff)
 		if err := os.WriteFile(filepath.Join(launchDir, "handoff.json"), append(handoffBytes, '\n'), 0600); err != nil {
 			t.Fatal(err)

@@ -67,6 +67,14 @@ export function clearRestartObservation(launch) {
   }
 }
 
+export function recordReplacementSessionMismatch(launch) {
+  const { operationId, previousInstanceId } = launch.lastRestart
+  const identity = restartIdentity(operationId, previousInstanceId)
+  if (!identity) return
+
+  recordObservation(launch.scope, identity, "replacement-failed", "replacement-session-mismatch")
+}
+
 export function recordReplacementOnline(launch) {
   if (!launch.lastRestart) return
 
