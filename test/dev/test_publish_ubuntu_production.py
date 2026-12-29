@@ -13,7 +13,7 @@ PACKAGE = "omp-instance-control"
 VERSION = "3.3.0"
 
 
-# Use the real publisher and local Git. Stub the Ubuntu preparation and OBS boundaries.
+# Use the real publisher and local Git. Stub the Ubuntu preparation, smoke and OBS boundaries.
 OSC = """#!/usr/bin/env python3
 import os
 import shutil
@@ -90,7 +90,7 @@ else:
 PREPARER = r"""
 set -euo pipefail
 fixture=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-[[ $# == 3 ]]
+[[ $# == 4 ]]
 repository=$1
 source_sha=$2
 release=$3
@@ -102,8 +102,24 @@ git -C "$repository" cat-file -e "$source_sha:debian/changelog"
 printf '%s\n' "$source_sha" >> "$fixture/preparation-calls"
 
 cp -a -- "$fixture/prepared-sources" "$release"
+printf 'sha256:%064d\n' 0 > "$4"
 if [[ -f $fixture/preparation-error ]]; then
   cat "$fixture/preparation-error" >&2
+  exit 1
+fi
+"""
+
+
+RESTART_GATE = r"""
+set -euo pipefail
+fixture=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+[[ $# == 5 && $1 == publish && -s $2 && $4 == 3.3.0 && $5 =~ ^sha256:0{64}$ ]]
+[[ $3 == "$TMPDIR/"*/release/omp-instance-control_3.3.0.dsc ]]
+cmp "$3" "$fixture/prepared-sources/omp-instance-control_3.3.0.dsc"
+cmp "${3%.dsc}.tar.xz" "$fixture/prepared-sources/omp-instance-control_3.3.0.tar.xz"
+printf '%s\n' "$4" >> "$fixture/restart-gate-calls"
+if [[ -f $fixture/restart-gate-error ]]; then
+  cat "$fixture/restart-gate-error" >&2
   exit 1
 fi
 """
@@ -157,10 +173,12 @@ class ProductionPublicationTest(unittest.TestCase):
         dev = self.checkout / "dev"
         dev.mkdir()
         (dev / "prepare-publish-source").write_text(PREPARER)
+        (dev / "check-restart-compatibility").write_text(RESTART_GATE)
         shutil.copy2(SCRIPT.parents[1] / "dev/verify-ubuntu-publication.py", dev / "release_verifier.py")
         shutil.copy2(SCRIPT.parents[1] / f"{PACKAGE}.sources", self.checkout)
         (dev / "verify-ubuntu-publication.py").write_text(VERIFIER)
         self.preparation_calls = self.fixture / "preparation-calls"
+        self.restart_gate_calls = self.fixture / "restart-gate-calls"
         self.verifier_calls = self.fixture / "signed-verifier-calls"
 
         self.home = self.fixture / "home"
@@ -298,6 +316,7 @@ class ProductionPublicationTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.preparation_calls.read_text().splitlines(), [self.release_sha])
+        self.assertEqual(self.restart_gate_calls.read_text().splitlines(), [VERSION])
         self.assertEqual(
             (self.fixture / "osc-commit-message").read_text(),
             f"Release {VERSION} from {self.release_sha}",
@@ -320,6 +339,18 @@ class ProductionPublicationTest(unittest.TestCase):
             self.verifier_arguments("3", "3" * 32),
         ])
 
+    def test_failed_restart_gate_leaves_canonical_sources_unchanged(self):
+        (self.fixture / "restart-gate-error").write_text("Restart smoke found a host incompatibility.\n")
+
+        result = self.publish()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Restart smoke found a host incompatibility.", result.stderr)
+        self.assertEqual(self.restart_gate_calls.read_text().splitlines(), [VERSION])
+        self.assertEqual((self.fixture / "osc-calls").read_text().splitlines(), ["checkout", "api"])
+        self.assertEqual({file.name: file.read_bytes() for file in self.canonical.iterdir()}, source_pair("3.2.1"))
+        self.assertFalse(self.verifier_calls.exists())
+
     def test_same_version_with_identical_bytes_is_a_no_op(self):
         self.set_canonical(self.tested)
         result = self.publish()
@@ -329,6 +360,7 @@ class ProductionPublicationTest(unittest.TestCase):
             self.verifier_arguments("2", "2" * 32),
         ])
         self.assertNotIn("commit", (self.fixture / "osc-calls").read_text().splitlines())
+        self.assertFalse(self.restart_gate_calls.exists())
 
     def test_same_version_with_changed_bytes_cannot_be_replaced(self):
         changed = dict(self.tested)
@@ -546,6 +578,7 @@ class ProductionPublicationTest(unittest.TestCase):
         retry = self.publish(commit=self.release_sha)
 
         self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.restart_gate_calls.read_text().splitlines(), [VERSION])
         self.assertEqual(self.verifier_calls.read_text().splitlines(), [
             self.verifier_arguments("3", "3" * 32),
             self.verifier_arguments("3", "3" * 32),

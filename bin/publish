@@ -51,7 +51,7 @@ dsc=${package}_$version.dsc
 tarball=${package}_$version.tar.xz
 
 printf 'Testing and preparing Ubuntu sources for %s (%s).\n' "$version" "$source_sha"
-bash "$root/dev/prepare-publish-source" "$scratch/repository" "$source_sha" "$scratch/release" ||
+bash "$root/dev/prepare-publish-source" "$scratch/repository" "$source_sha" "$scratch/release" "$scratch/builder-image" ||
   fail "Could not prepare tested Ubuntu sources for $source_sha. Nothing was submitted to OBS."
 
 shopt -s nullglob dotglob
@@ -143,9 +143,14 @@ if dpkg --compare-versions "$version" eq "$previous_version"; then
   pair_matches || fail "Refusing to replace version $version with changed source bytes."
   committed=$checked_out
   result='Already present with identical source bytes'
+  printf 'No OBS write needed; rechecking publication without fetching an upgrade baseline.\n'
 else
   dpkg --compare-versions "$version" gt "$previous_version" ||
     fail "Refusing stale version $version; canonical OBS currently contains $previous_version."
+  bash "$root/dev/check-restart-compatibility" publish \
+    "$keyring" "$scratch/release/$dsc" "$version" "$(<"$scratch/builder-image")" ||
+    fail "Restart compatibility failed for $version. Nothing was submitted to OBS."
+  (cd "$scratch/release" && pair_matches) || fail 'The tested inputs changed before OBS submission.'
   run_osc rm "$previous_dsc" "$previous_tar" || fail 'Could not mark the superseded OBS pair for removal.'
   mv "$scratch/release/$dsc" "$scratch/release/$tarball" .
   run_osc add "$dsc" "$tarball" || fail 'Could not mark the exact release pair for addition.'
