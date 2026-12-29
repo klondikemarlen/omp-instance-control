@@ -3,6 +3,8 @@ FROM ubuntu:26.04
 RUN apt-get update --error-on=any \
     && apt-get install --yes --no-install-recommends \
         bash-completion \
+        build-essential \
+        debhelper \
         dpkg-dev \
         gcc \
         git \

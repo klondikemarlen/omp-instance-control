@@ -30,6 +30,8 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 SRCMD5 = re.compile(r"[0-9a-f]{32}")
 WAIT_SECONDS = 12 * 60
 POLL_SECONDS = 10
+# The first supported upgrade baseline verified in the production signed archive.
+OLDEST_UPGRADE_BASELINE = (5, 4, 5)
 
 
 class Pending(Exception):
@@ -250,30 +252,75 @@ def index_checksum(release, filename):
     return digest, int(size)
 
 
-def signed_binary(keyring, version, deb_name):
+def signed_packages(keyring):
     release = signed_release(keyring)
     digest, size = index_checksum(release, "Packages")
     packages = read_public(f"{ARCHIVE}Packages")
     if len(packages) != size or hashlib.sha256(packages).hexdigest() != digest:
         raise Pending("Packages does not yet match the signed InRelease checksum (mirror/index update).")
 
-    matches = [
+    return [
         package
         for package in deb822(packages)
-        if package.get("package") == PACKAGE
-        and package.get("version") == version
-        and package.get("architecture") == APT_ARCH
+        if package.get("package") == PACKAGE and package.get("architecture") == APT_ARCH
     ]
-    if not matches:
-        raise Pending(f"Signed Packages does not yet list {PACKAGE} {version} ({APT_ARCH}).")
 
-    path = f"{APT_ARCH}/{deb_name}"
+
+def signed_binary_record(matches, version):
+    path = f"{APT_ARCH}/{PACKAGE}_{version}_{APT_ARCH}.deb"
     if len(matches) != 1 or matches[0].get("filename") != path:
         raise SystemExit(f"Expected one signed package record for {path}.")
     digest = matches[0].get("sha256", "")
     if not SHA256.fullmatch(digest):
         raise SystemExit(f"Invalid signed binary SHA-256 for {path}.")
     return path, digest
+
+
+def signed_binary(keyring, version):
+    matches = [package for package in signed_packages(keyring) if package.get("version") == version]
+    if not matches:
+        raise Pending(f"Signed Packages does not yet list {PACKAGE} {version} ({APT_ARCH}).")
+    return signed_binary_record(matches, version)
+
+
+def stable_version(value):
+    if re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value):
+        return tuple(map(int, value.split(".")))
+    return None
+
+
+def fetch_binary(keyring, destination, before):
+    versions = {}
+    for package in signed_packages(keyring):
+        version = package.get("version", "")
+        order = stable_version(version)
+        if order is None:
+            continue
+        if before is not None and not (OLDEST_UPGRADE_BASELINE <= order < before):
+            continue
+        versions.setdefault(order, []).append(package)
+
+    if not versions:
+        if before is None:
+            raise SystemExit("Signed Packages lists no stable ompi release for scheduled QA.")
+        candidate = ".".join(map(str, before))
+        if before > OLDEST_UPGRADE_BASELINE:
+            raise SystemExit(f"Upgrade QA requires a signed supported release older than ompi {candidate}.")
+        print(f"Upgrade QA not run: ompi {candidate} has no supported predecessor.", flush=True)
+        return
+
+    matches = versions[max(versions)]
+    version = matches[0]["version"]
+    path, expected = signed_binary_record(matches, version)
+    with open_public(f"{ARCHIVE}{path}") as response, destination.open("xb") as output:
+        digest = hashlib.sha256()
+        while chunk := response.read(1024 * 1024):
+            output.write(chunk)
+            digest.update(chunk)
+
+    if digest.hexdigest() != expected:
+        raise SystemExit(f"Archive download does not match the signed Packages digest for {path}.")
+    print(f"Verified signed ompi {version} ({APT_ARCH}): {expected}", flush=True)
 
 
 def expire(_signal, _frame):
@@ -296,7 +343,7 @@ def verify(version, expected, keyring, revision, source_id):
                     checked_source = source_id
 
                 build = successful_build(revision, source_id, version)
-                archive_path, signed_sha256 = signed_binary(keyring, version, deb_name)
+                archive_path, signed_sha256 = signed_binary(keyring, version)
                 if public_sha256(f"{BUILD}/{deb_name}") != signed_sha256:
                     raise Pending(f"Signed package digest does not match the successful OBS build's {deb_name}.")
                 if public_sha256(f"{ARCHIVE}{archive_path}") != signed_sha256:
@@ -336,6 +383,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("prepare-keyring", help="Check local tools and load the archive key before publishing")
     prepare.add_argument("keyring", type=Path)
+    fetch = commands.add_parser("fetch-binary", help="Download a binary verified against the signed archive index")
+    fetch.add_argument("keyring", type=Path)
+    fetch.add_argument("destination", type=Path)
+    fetch.add_argument("--before", help="Select the newest available supported release strictly older than this version")
     publication = commands.add_parser("verify", help="Check the published package against the prepared archive key")
     publication.add_argument("keyring", type=Path)
     publication.add_argument("version")
@@ -348,9 +399,16 @@ def main():
         prepare_keyring(args.keyring)
         return
 
+    if args.command == "fetch-binary":
+        before = None if args.before is None else stable_version(args.before)
+        if args.before is not None and before is None:
+            parser.error("expected a stable X.Y.Z Debian version for --before")
+        fetch_binary(args.keyring, args.destination, before)
+        return
+
     if not re.fullmatch(r"[1-9][0-9]*", args.revision) or not SRCMD5.fullmatch(args.srcmd5):
         parser.error("expected the submitted OBS revision and srcmd5")
-    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version):
+    if stable_version(args.version) is None:
         parser.error("expected a stable X.Y.Z Debian version")
     if not all(SHA256.fullmatch(digest) for digest in (args.dsc_sha256, args.tar_sha256)):
         parser.error("both SHA-256 hashes must be 64 lowercase hexadecimal digits")
@@ -365,5 +423,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ET.ParseError, OSError, subprocess.SubprocessError, ValueError) as error:
+    except (ET.ParseError, OSError, Pending, subprocess.SubprocessError, ValueError) as error:
         raise SystemExit(f"Could not verify production Ubuntu publication: {error}") from None

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+verifier=$root/dev/verify-ubuntu-publication.py
+harness=$root/test/linux/restart_compatibility.py
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+upstream=can1357/oh-my-pi
+asset=omp-linux-x64
+get() {
+  curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 300 "$@"
+}
+
+fetch_omp() {
+  local tag=$1 digest=$2
+  get "https://github.com/$upstream/releases/download/$tag/$asset" --output "$scratch/omp"
+  printf '%s  %s\n' "$digest" "$scratch/omp" | sha256sum --check --status - || {
+    printf 'SHA-256 verification failed for OMP %s (%s).\n' "$tag" "$asset" >&2
+    exit 1
+  }
+  chmod u+x "$scratch/omp"
+  printf 'Verified OMP %s %s: %s\n' "$tag" "$asset" "$digest"
+}
+
+case ${1:-} in
+  publish)
+    [[ $# == 5 && $5 =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+    keyring=$2
+    dsc=$3
+    version=$4
+    image=$5
+    fetch_omp v19.8.15 22128f20eaf1b28b6970877548485120ce33061d40ef842622f4d532785d0b4e
+    python3 "$verifier" fetch-binary "$keyring" "$scratch/previous.deb" --before "$version"
+
+    # Build from the read-only source pair that publish will submit, not from the working tree.
+    # The source tests already ran; this build is only for testing the packaged wrapper and adapter.
+    docker run --rm --init --pull never --platform linux/amd64 --network none \
+      --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+      --mount "type=bind,source=$(dirname -- "$dsc"),target=/inputs,readonly" \
+      --mount "type=bind,source=$scratch,target=/work" \
+      --mount "type=bind,source=$(dirname -- "$harness"),target=/harness,readonly" \
+      --workdir /work --entrypoint /usr/bin/env "$image" -i \
+      PATH=/usr/bin:/bin LANG=C.UTF-8 TZ=UTC HOME=/work/home \
+      GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off \
+      bash -euo pipefail -c '
+        mkdir "$HOME"
+        dpkg-source -x "/inputs/$1" /work/source
+        cd /work/source
+        DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage --build=binary --no-pre-clean -us -uc
+        dpkg-deb -x "/work/omp-instance-control_${2}_amd64.deb" /work/candidate
+        previous=()
+        if [[ -f /work/previous.deb ]]; then
+          dpkg-deb -x /work/previous.deb /work/previous
+          previous=(--previous /work/previous/usr/bin/ompi)
+        fi
+        exec python3 /harness/restart_compatibility.py --omp /work/omp \
+          --ompi /work/candidate/usr/bin/ompi "${previous[@]}"
+      ' restart-gate "$(basename -- "$dsc")" "$version"
+    ;;
+  latest)
+    [[ $# == 1 ]] || exit 2
+    metadata=$(get "https://api.github.com/repos/$upstream/releases/latest")
+    release_asset=$(jq -er --arg asset "$asset" '
+      select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))
+      | [.assets[] | select(.name == $asset and .state == "uploaded")] as $assets
+      | select(($assets | length) == 1 and ($assets[0].digest | test("^sha256:[0-9a-f]{64}$")))
+      | [.tag_name, ($assets[0].digest | ltrimstr("sha256:"))] | @tsv
+    ' <<<"$metadata")
+    read -r tag digest <<<"$release_asset"
+    fetch_omp "$tag" "$digest"
+
+    keyring=$scratch/archive.gpg
+    python3 "$verifier" prepare-keyring "$keyring"
+    python3 "$verifier" fetch-binary "$keyring" "$scratch/stable.deb"
+    dpkg-deb -x "$scratch/stable.deb" "$scratch/stable"
+    mkdir "$scratch/home"
+    env -i PATH=/usr/bin:/bin LANG=C.UTF-8 TZ=UTC HOME="$scratch/home" \
+      python3 "$harness" --omp "$scratch/omp" --ompi "$scratch/stable/usr/bin/ompi"
+    ;;
+  *) printf 'Usage: bash dev/check-restart-compatibility {publish KEYRING DSC VERSION IMAGE|latest}\n' >&2; exit 2 ;;
+esac

@@ -1,0 +1,22 @@
+name: Latest Stable OMP Restart Compatibility
+
+on:
+  schedule:
+    - cron: "24 9 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest-stable:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check Out the Smoke Harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Published ompi With Latest Stable OMP
+        run: bash dev/check-restart-compatibility latest
