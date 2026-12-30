@@ -1,6 +1,6 @@
 # One Private ompi Control Group
 
-The approved design for [#196](https://github.com/klondikemarlen/omp-instance-control/issues/196), not a record of shipped behavior or runtime verification. Pair OMP profiles once, then control their current and future participating sessions as one private group. Each profile starts alone; unpaired profiles keep working locally. There is no initialization command, group picker or remote mode.
+Pair OMP profiles once, then control their current and future participating sessions as one private group. Each profile starts alone; unpaired profiles keep working locally. There is no initialization command, group picker or remote mode. This guide describes the design implemented in [ompi 6.0.0](https://github.com/klondikemarlen/omp-instance-control/pull/208).
 
 ## Pair Two Accounts on One Screen
 
@@ -93,6 +93,18 @@ Keep per-user Unix sockets private. Profiles use their own scoped local registra
 
 The home records `leave` and `revoke` against current membership and fences stale work. After withdrawal, reconnecting with old state does not regain access. Already accepted work can finish; an unknown delivery is not replayed. If the home cannot verify membership, refuse cross-profile operations, keep local controls available and do not claim a withdrawal completed. Never report a local-only restart as group success.
 
+## Peer Delivery
+
+For a paired profile, the shell and [both slash command entry points](../../omp/command.js) use the [native controller](../../cli/cmd/ompi/main.go). The [group home](../../linux/group/group.go) checks the caller's membership. It asks each profile for its registrations, then [resolves the target](../../linux/group/live.go) across the whole group. If a member cannot answer or the ID matches several launches, the home sends no message.
+
+![The home selects one launch. The receiver checks the request with the home, verifies the local conversation and submits peer context to OMP.](peer-delivery.png)
+
+[Edit the peer delivery diagram](peer-delivery.mmd)
+
+The home issues a separate one-use ticket for each discovery or delivery request. If membership changes before the receiver redeems the ticket, the home refuses it. The receiver reads its own registration again so a session switch cannot redirect the message to a new conversation.
+
+The [receiving adapter](../../omp/index.js) marks the message as peer context, not a user instruction. `send` queues a follow-up; `steer` redirects active work at a supported boundary. **`submitted` means OMP accepted the message**, not that the agent acted on it. If the acknowledgement is lost, check the recipient before resending. The [transcript renderer](../../omp/peer-message.js) shortens only the display: expand the two-line preview to read the rest.
+
 ## Restart the Whole Group
 
 ![Example: eight desktop and three laptop launches restart, but an unreachable member makes coverage incomplete.](restart-all.png)
@@ -105,9 +117,21 @@ The home observes batch results independently of any restarting caller. A verifi
 
 Ordinary restart preserves OMP settlement, conversation, directory, profile and available model. Only a trailing `now` requests [emergency restart](../Restart-Now.md), and only the owning launcher can interrupt its verified child. Neither the controller nor the group service signals a discovered PID.
 
+### Restart Handoff
+
+Follow one target from an ordinary `restart all`. The [home service](../../linux/group/batch.go) tracks the batch in memory, so the requesting terminal can itself restart. `accepted` means the target has an operation ID, not that it has exited.
+
+![OMP settles work before shutdown. Only a clean exit with a valid handoff lets the launcher resume the conversation. The home checks the replacement's live status.](restart-handoff.png)
+
+[Edit the restart handoff diagram](restart-handoff.mmd)
+
+The [adapter](../../omp/index.js) checks the saved conversation again during shutdown. An explicit exit takes precedence. The [owning launcher](../../linux/launcher.go) consumes a valid handoff once and runs the installed wrapper in the same terminal. The new launch gets a fresh instance ID even if the PID stays the same.
+
+The [restart observer](../../cli/restart_wait.go) matches the previous instance ID and operation ID against live status. The group also checks the original scope, session and working directory. A matching exit receipt means `exited`, not `restarted`. A missing socket alone proves neither. An unknown outcome never triggers a second restart.
+
 ## Acceptance Scenarios
 
-Issue #196 owns the runtime acceptance checks. The diagrams illustrate intended behavior, not observed runs:
+[Issue #196](https://github.com/klondikemarlen/omp-instance-control/issues/196) defines the runtime acceptance checks. The diagrams illustrate the design, not test results:
 
 1. Pair two Linux accounts using the shell, managed OMP and plugin-only OMP interchangeably. Exercise both `join` forms, quoted paths, missing and ambiguous matches, real completion and relaunch. Verify a third account with both cards has no roster or live control.
 2. Merge populated groups across a private network. Test mismatched identities, stale or replayed replies, wrong codes, unilateral approval, membership changes, cancellation and lost acknowledgements. Verify prepared recovery through the pinned homes produces one recorded decision.
@@ -119,7 +143,7 @@ Issue #196 owns the runtime acceptance checks. The diagrams illustrate intended 
 From this directory, render each source with [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli) 12.2.0. Review the PNGs alongside their sources and commit each pair together.
 
 ```bash
-for diagram in join lookup merge routes restart-all; do
+for diagram in join lookup merge routes peer-delivery restart-all restart-handoff; do
   mmdc -i "$diagram.mmd" -o "$diagram.png" -s 2
 done
 ```
