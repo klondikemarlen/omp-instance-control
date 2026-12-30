@@ -1,0 +1,28 @@
+---
+config:
+  theme: neutral
+  htmlLabels: false
+  flowchart:
+    wrappingWidth: 340
+    curve: linear
+    nodeSpacing: 30
+    rankSpacing: 40
+---
+flowchart TB
+    local["Same machine<br/>Loopback TCP"]
+    remote["Different machines<br/>Private LAN or VPN"]
+    future["Possible future route<br/>Tern tunnel"]
+    auth["One control protocol<br/>Mutual TLS and pinned keys"]
+    home["Group home<br/>Check current membership"]
+    bridge["Receiving profile<br/>Recheck the exact target and request"]
+    target["Local private socket<br/>Selected ompi instance"]
+    local --> auth
+    remote --> auth
+    future -.-> auth
+    auth --> home --> bridge --> target
+    classDef route fill:#f3f6fa,stroke:#64748b,color:#172a42
+    classDef check fill:#203856,stroke:#203856,color:#ffffff
+    classDef member fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
+    class local,remote,future,bridge route
+    class auth,home check
+    class target member

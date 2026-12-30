@@ -9,27 +9,30 @@ config:
     rankSpacing: 38
 ---
 flowchart TB
-    a["Account A · control add<br/>Export public card A"]
-    b["Account B · control add<br/>Import A and export B"]
-    back["Account A · resume add<br/>Import B"]
-    verify["On each protected console<br/>Check fingerprints and permit review"]
-    review["Authenticated review only<br/>Compare both rosters and the new home"]
-    approve{"Both sides approve<br/>the same change?"}
-    commit["Commit one membership<br/>Enable group controls"]
-    stop["Stop before commit<br/>Groups stay separate"]
-    a -->|Switch desktops| b
-    b -->|Switch back| back
+    a["A · ompi control identity<br/>Export a public card"]
+    b["B · ompi control add<br/>Verify A and request a connection"]
+    reply["Save B's reply card<br/>Read the code separately on B"]
+    back["A · ompi control add<br/>Verify B, enter the code and confirm"]
+    verify{"Both keys and attempt verified?"}
+    scope{"Just these two profiles<br/>and their owners?"}
+    review["Both administrators review the full<br/>membership and surviving home"]
+    commit["Commit one agreed membership<br/>Enable group controls"]
+    stop["No merge<br/>Keep both groups unchanged"]
+    a -->|Carry A's card to B| b
+    b --> reply
+    reply -->|Carry B's card back to A| back
     back --> verify
-    verify -->|Keys verified| review
-    verify -->|Mismatch or cancel| stop
-    review --> approve
-    approve -->|Yes · still current| commit
-    approve -->|Refusal, expiry or change| stop
+    verify -->|Yes| scope
+    verify -->|Mismatch or cancellation| stop
+    scope -->|Yes| commit
+    scope -->|No| review
+    review -->|Both approve| commit
+    review -->|Refusal or expiry| stop
     classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
     classDef check fill:#203856,stroke:#203856,color:#ffffff
     classDef success fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
     classDef refused fill:#fff1dd,stroke:#b36717,color:#733e12
-    class a,b,back,review step
-    class verify,approve check
+    class a,b,reply,back,review step
+    class verify,scope check
     class commit success
     class stop refused

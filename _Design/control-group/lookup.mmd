@@ -1,0 +1,38 @@
+---
+config:
+  theme: neutral
+  htmlLabels: false
+  flowchart:
+    wrappingWidth: 340
+    curve: linear
+    nodeSpacing: 32
+    rankSpacing: 42
+---
+flowchart TB
+    words["add WORDS<br/>Expected fingerprint"]
+    file["add PATH<br/>Explicit card file"]
+    pending{"Local pending matches?"}
+    pick["Choose the exact exchange<br/>Check the full key"]
+    ask["Ask for a card file<br/>No public lookup"]
+    read["Read the selected file"]
+    check{"Valid card and attempt?<br/>Expected words match if given?"}
+    show["Show identity for verification<br/>Wait for an explicit decision"]
+    stop["Stop without contact"]
+    words --> pending
+    pending -->|One| check
+    pending -->|Several| pick
+    pending -->|None| ask
+    pick --> check
+    ask --> read
+    file --> read
+    read --> check
+    check -->|Yes| show
+    check -->|No| stop
+    classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
+    classDef decision fill:#203856,stroke:#203856,color:#ffffff
+    classDef valid fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
+    classDef refused fill:#fff1dd,stroke:#b36717,color:#733e12
+    class words,file,pick,ask,read step
+    class pending,check decision
+    class show valid
+    class stop refused
