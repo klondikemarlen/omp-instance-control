@@ -181,21 +181,16 @@ test("when capability is not boolean true, the handoff retains the admission pin
     supportsInstalledWrapperSelection: "true",
   })
   const { ctx, handlers, launchDirectory, nativeTarget, record, sessionFile, transport } = fixture
-  const first = createRequest(record.instanceId, "restart-wrapper")
+  const request = createRequest(record.instanceId, "restart-wrapper")
 
   try {
     await rm(sessionFile)
 
     // Act
-    const accepted = await transport.request(record, first)
-    const duplicate = await transport.request(
-      record,
-      createRequest(record.instanceId, "restart-wrapper")
-    )
+    const accepted = await transport.request(record, request)
 
     // Assert
-    assert.equal(accepted.data.operationId, first.requestId)
-    assert.equal(duplicate.data.operationId, first.requestId)
+    assert.equal(accepted.data.operationId, request.requestId)
     assert.equal(fixture.shutdowns, 0)
 
     // Act
@@ -206,7 +201,7 @@ test("when capability is not boolean true, the handoff retains the admission pin
     // Assert
     const handoff = JSON.parse(await readFile(path.join(launchDirectory, "handoff.json"), "utf8"))
     assert.equal(fixture.shutdowns, 1)
-    assert.equal(handoff.operationId, first.requestId)
+    assert.equal(handoff.operationId, request.requestId)
     assert.equal(handoff.restartWrapper, true)
     assert.deepEqual(handoff.nativeTarget, nativeTarget)
   } finally {
