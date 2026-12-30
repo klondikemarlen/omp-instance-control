@@ -1,7 +1,5 @@
 import { hasControlGroup, readGroupCompletions } from "./group.js"
 
-const GROUP_COMPLETION_MAX_AGE = 2_000
-
 export function createGroupCompletions(getLaunch) {
   const cacheByScope = new Map()
 
@@ -48,3 +46,7 @@ export function createGroupCompletions(getLaunch) {
     },
   }
 }
+
+const GROUP_COMPLETION_MAX_AGE = 2_000
+
+export default createGroupCompletions

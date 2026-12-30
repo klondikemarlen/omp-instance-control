@@ -111,3 +111,5 @@ async function showPairingInfo(ctx, message) {
     },
   }))
 }
+
+export default runGroupPairing
