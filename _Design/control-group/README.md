@@ -50,7 +50,7 @@ A word fingerprint names a public key, not a network address. A card carries the
 | Managed `ompi` terminal        | `/ompi identity`                 | `/ompi join WORDS` or `/ompi join PATH`               | `/ompi leave`        | `/ompi revoke WORDS`        |
 | Ordinary `omp` with the plugin | `/ompi identity`                 | `/ompi join WORDS` or `/ompi join PATH`               | `/ompi leave`        | `/ompi revoke WORDS`        |
 
-`identity` always uses the active profile. In OMP the identity and optional card export appear together. All three entry points operate on the same membership for the same local profile. An unwrapped controller does not become a managed target. `join`, `leave` and `revoke` accept `--profile` to select the local starting profile; it cannot bypass enrollment.
+`identity` uses the active profile. In OMP only the home administrator sees the option to export an offer alongside the identity. Other members can inspect their identity without creating an offer. All three entry points operate on the same membership for the same local profile. An unwrapped controller does not become a managed target. `join`, `leave` and `revoke` accept `--profile` to select the local starting profile; it cannot bypass enrollment.
 
 Help and Bash and slash completion use the same verbs. Joining completion uses only local pending fingerprints and file paths; revocation completion uses only authorized member names when available. Help and completion do not create identities, contact unknown peers or change membership. They never suggest a code.
 
