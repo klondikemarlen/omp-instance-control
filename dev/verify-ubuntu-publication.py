@@ -141,13 +141,15 @@ def successful_build(revision, source_id, version):
 
 def deb822(data):
     fields = {}
+    field = None
     for line in data.decode("utf-8").splitlines():
         if not line:
             if fields:
                 yield fields
                 fields = {}
+                field = None
             continue
-        if line.startswith((" ", "\t")) and fields:
+        if field is not None and line.startswith((" ", "\t")):
             fields[field] += "\n" + line[1:]
             continue
         name, colon, value = line.partition(":")
