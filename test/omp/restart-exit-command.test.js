@@ -95,9 +95,10 @@ test(
 )
 
 test(
-  "a missing peer without an exit receipt stays pending until slash observation is cancelled",
-  { timeout: 3000 },
+  "when a peer disappears without an exit receipt, cancelling observation leaves it pending",
+  { timeout: 3_000 },
   async (t) => {
+    // Arrange
     const fixture = await createFixture()
     try {
       const ctx = createContext(fixture.cwd)
@@ -106,10 +107,16 @@ test(
       })
       const transport = await createTransport(scope)
       const peerId = "e".repeat(32)
-      await fixture.addPeer(scope, peerId, ctx.cwd, {
-        onRestart: () => transport.removeRecord(peerId),
+      let removed = false
+      const peer = await fixture.addPeer(scope, peerId, ctx.cwd, {
+        async onRestart() {
+          await transport.removeRecord(peerId)
+          removed = true
+        },
       })
+
       const ui = createCommand(ctx)
+      const restarting = Promise.withResolvers()
       let cancel
       ctx.ui.onTerminalInput = (handler) => {
         cancel = () => handler("\u0003")
@@ -117,16 +124,30 @@ test(
         return () => t.signal.removeEventListener("abort", cancel)
       }
       ctx.ui.setWidget = (_key, frame) => {
-        if (frame?.[0].includes("1 restarting")) cancel()
+        if (removed && frame?.[0].includes("1 restarting")) {
+          restarting.resolve(frame[0])
+        }
       }
 
-      await ui.command.handler("restart all --json", ctx)
+      // Act
+      const observation = ui.command.handler("restart all --json", ctx)
+      const pendingFrame = await Promise.race([restarting.promise, observation])
+      const notificationsBeforeCancel = ui.notifications.length
+      const cancellation = cancel()
+      await observation
 
+      // Assert
+      assert.equal(peer.requests.length, 1)
+      assert.equal(peer.requests[0].action, "restart-wrapper")
+      assert.match(pendingFrame, /1 restarting/)
+      assert.equal(notificationsBeforeCancel, 0)
+      assert.deepEqual(cancellation, { consume: true })
       const rows = JSON.parse(ui.notifications[0].message)
-      assert.deepEqual(
-        rows.map(({ instanceId, status }) => [instanceId, status]),
-        [[peerId, "restarting"]]
-      )
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].instanceId, peerId)
+      assert.equal(rows[0].status, "restarting")
+      assert.equal(ui.notifications[1].level, "warning")
+      assert.match(ui.notifications[1].message, /observation cancelled.*requests remain active/)
     } finally {
       await fixture.close()
     }
