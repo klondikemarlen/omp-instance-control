@@ -368,7 +368,17 @@ git diff --check
 
 `npm run check` runs Go vet, linting, and formatting checks. `npm run lint` checks Go (`govet`, `ineffassign`, `unused`), JavaScript (ESLint recommended rules, zero warnings), the Ruby development wrapper (RuboCop), and Bash (ShellCheck). To reproduce a Verifier check, run `./bin/dev lint` with the language `go`, `js`, `ruby`, or `shell`. These commands report violations without fixing files.
 
-For changed-file Verifier checks, put `pyflakes` on `PATH` (for example, `pipx install pyflakes`) and run `npm ci` for the local ESLint binary. Both check only the selected paths. Go analysis needs the whole package graph; run `./bin/dev lint go` separately when a changed-file review cannot run it.
+For changed-file Verifier checks, put `pyflakes` on OMP's `PATH` (for example, `pipx install pyflakes`) and run `npm ci` for the local ESLint binary. Both check only the selected paths.
+
+If Verifier reports that Go lint cannot be confined to changed files, run `./bin/dev lint go` separately. Go checks the package graph, skipping generated copies under the repository's top-level `build/` and `node_modules/`. A nested source package such as `cli/build` is still checked.
+
+For a package-wide Go lint result in Verifier, use its explicit `lint` command. For example, with the default OMP installation:
+
+```bash
+node ~/.omp/agent/verifier/omp-verifier.mjs lint --budget-ms 60000 linux/transport.go --reporter text
+```
+
+The Go path selects the project lint command, not a single-file check. This result does not clear a changed-file blocker.
 
 `make build` produces `dist/ompi` without cgo or runtime dependencies. The installed wrapper resolves its adapter relative to the real executable, not the working directory.
 
