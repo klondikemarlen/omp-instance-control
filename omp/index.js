@@ -32,6 +32,7 @@ import {
   revokeEmergencySession,
 } from "./emergency-restart.js"
 import { registerFreshLaunch } from "./fresh-launch.js"
+import { startControlGroup } from "./group.js"
 import { registerPRResumeControl } from "./pr-resume-control.js"
 import { registerPeerMessageRenderer } from "./peer-message.js"
 
@@ -149,6 +150,7 @@ async function readInstalledNativeTarget(launch, expectedTarget) {
 }
 
 function isResumeOnlyRestart(launch, action) {
+  if (action === "restart-now") return launch.supportsResumeOnlyEmergency === true
   return launch.supportsResumeOnlyRestart === true && action === "restart-wrapper"
 }
 
@@ -175,7 +177,8 @@ function isOriginContext(state, ctx, origin = state.restartOrigin) {
       ctx.cwd === origin.cwd &&
       ctx.sessionManager.getSessionId() === origin.sessionId &&
       ctx.sessionManager.getSessionFile() === origin.sessionFile &&
-      state.launch.scope.id === origin.scopeId
+      state.launch.scope.id === origin.scopeId &&
+      (origin.conversation === undefined || state.conversation === origin.conversation)
     )
   } catch {
     return false
@@ -276,6 +279,17 @@ export default async function instanceControl(pi) {
     }
   }
 
+  function assertConversation(state, request) {
+    if (request.conversation === undefined) return
+
+    if (
+      state.conversation !== request.conversation ||
+      state.ctx.sessionManager.getSessionId() !== request.expectedSessionId
+    ) {
+      throw new ProtocolError("CONVERSATION_CHANGED", "The target conversation changed.")
+    }
+  }
+
   function assertRestartContext(state, origin) {
     if (runtime !== state || state.closing) {
       throw new ProtocolError("INSTANCE_CLOSING", "This instance is shutting down.")
@@ -326,6 +340,7 @@ export default async function instanceControl(pi) {
       cwd: ctx.cwd,
       sessionId: ctx.sessionManager.getSessionId(),
       sessionFile: ctx.sessionManager.getSessionFile() ?? null,
+      conversation: runtime.conversation,
       launcherManaged: true,
       state: runtime.pending ? "restart-requested" : "running",
       operationId: runtime.pending ?? null,
@@ -392,7 +407,7 @@ export default async function instanceControl(pi) {
 
       if (
         state.pendingAction === "restart-now" &&
-        !hasEmergencyGrace(state, state.ctx, operationId)
+        !hasEmergencyGrace(state, state.ctx, operationId, state.restartOrigin.conversation)
       ) {
         state.refusedRestartOperationId = operationId
         clearPendingRestart(state)
@@ -400,6 +415,11 @@ export default async function instanceControl(pi) {
       }
 
       if (!isOriginContext(state, state.ctx)) {
+        if (state.restartOrigin.conversation !== undefined) {
+          state.refusedRestartOperationId = operationId
+          clearPendingRestart(state)
+          return false
+        }
         state.ctx.ui.notify(
           "Restart is waiting for the original session, transcript, and working directory.",
           "info"
@@ -518,6 +538,7 @@ export default async function instanceControl(pi) {
   async function admitRestart(state, request, origin) {
     if (request.action === "restart-wrapper") {
       const installedTarget = await readInstalledNativeTarget(state.launch, request.nativeTarget)
+      assertConversation(state, request)
       assertRestartContext(state, origin)
 
       if (request.nativeTarget) {
@@ -581,6 +602,7 @@ export default async function instanceControl(pi) {
     }
 
     requireStableSession(state)
+    assertConversation(state, request)
     if (request.action === "send") {
       if (hasMatchingExitRequest(state, ctx)) {
         throw new ProtocolError("INSTANCE_CLOSING", "This instance is shutting down.")
@@ -627,12 +649,15 @@ export default async function instanceControl(pi) {
       sessionFile: ctx.sessionManager.getSessionFile(),
       cwd: ctx.cwd,
       scopeId: state.launch.scope.id,
+      conversation: request.conversation,
     }
 
     const directoryError = await restartDirectoryError(origin)
+    assertConversation(state, request)
     if (directoryError) throw new ProtocolError("CWD_UNAVAILABLE", directoryError)
 
     const persistence = await sessionPersistence(ctx)
+    assertConversation(state, request)
     if (persistence === "unavailable") {
       throw new ProtocolError(
         "SESSION_UNAVAILABLE",
@@ -643,7 +668,8 @@ export default async function instanceControl(pi) {
     assertRestartContext(state, origin)
     if (
       request.action === "restart-now" &&
-      (!state.emergencySession || !hasEmergencyGrace(state, ctx, request.requestId))
+      (!state.emergencySession ||
+        !hasEmergencyGrace(state, ctx, request.requestId, request.conversation))
     ) {
       throw new ProtocolError(
         "WRONG_ENDPOINT",
@@ -656,7 +682,13 @@ export default async function instanceControl(pi) {
         "A restart is already pending for a different session, transcript, working directory, or launch scope."
       )
     }
-    if (state.pending && state.pendingAction !== request.action) {
+    if (
+      state.pending &&
+      (state.pendingAction !== request.action ||
+        (request.conversation !== undefined &&
+          (state.pending !== request.requestId ||
+            state.restartOrigin.conversation !== request.conversation)))
+    ) {
       throw new ProtocolError(
         "RESTART_ALREADY_PENDING",
         "A different restart operation is already pending for this instance."
@@ -679,9 +711,10 @@ export default async function instanceControl(pi) {
     const admission = state.admission
     try {
       await admission
+      assertConversation(state, request)
       assertRestartContext(state, origin)
     } catch (error) {
-      if (state.admission === admission && !state.restartAcknowledged) {
+      if (firstRequest && state.admission === admission && !state.restartAcknowledged) {
         clearPendingRestart(state)
       }
       throw error
@@ -710,13 +743,21 @@ export default async function instanceControl(pi) {
     }
   }
 
+  async function startGroup(ctx, scope, managedLaunch) {
+    try {
+      await startControlGroup(scope, ctx.cwd, managedLaunch)
+    } catch (error) {
+      ctx.ui.notify(`Private group unavailable: ${errorMessage(error)}`, "warning")
+    }
+  }
+
   pi.on("session_start", async (_event, ctx) => {
-    if (!isMainTerminal(ctx)) return
-    await refreshCompletions(ctx)
-    if (runtime) return
+    if (!isMainTerminal(ctx) || runtime) return
 
     try {
       if (!launch) {
+        await startGroup(ctx, getScope({ cwd: ctx.cwd }))
+        await refreshCompletions(ctx)
         ctx.ui.setStatus(
           "instance-control",
           "peer control only; this session is not launcher-managed"
@@ -765,6 +806,7 @@ export default async function instanceControl(pi) {
         transport: await createTransport(scope),
         ctx,
         instanceId: randomBytes(16).toString("hex"),
+        conversation: randomBytes(16).toString("hex"),
         pending: null,
         pendingAction: null,
         restartOrigin,
@@ -781,8 +823,11 @@ export default async function instanceControl(pi) {
         if (record(state.ctx).lastRestart) recordReplacementOnline(state.launch)
         continueEmergencyRestart(pi, state, state.ctx)
       }
+      await startGroup(ctx, scope, state.launch)
       await refreshCompletions(ctx)
-      ctx.ui.setStatus("instance-control", `instance ${runtime.instanceId.slice(0, 8)}`)
+      if (runtime !== state || state.closing) return
+
+      ctx.ui.setStatus("instance-control", `instance ${state.instanceId.slice(0, 8)}`)
 
       if (state.launch.native && state.launch.canRestartWrapper === true) {
         state.nativeUpdates = watchNativeUpdates(state.launch.native, (candidate) => {
@@ -804,24 +849,24 @@ export default async function instanceControl(pi) {
     }
   })
 
-  for (const event of ["session_before_switch", "session_before_branch"]) {
+  for (const event of ["session_before_switch", "session_before_branch", "session_before_tree"]) {
     pi.on(event, (_event, ctx) => {
       if (isMainTerminal(ctx)) revokeEmergencySession(runtime)
     })
   }
 
-  pi.on("session_switch", async (_event, ctx) => {
-    if (runtime && isMainTerminal(ctx)) publishEmergencySession(runtime, ctx)
-    if (isMainTerminal(ctx)) freshLaunch?.invalidate()
-    await refresh(ctx)
-    if (isMainTerminal(ctx)) await refreshCompletions(ctx)
-  })
-  pi.on("session_branch", async (_event, ctx) => {
-    if (runtime && isMainTerminal(ctx)) publishEmergencySession(runtime, ctx)
-    if (isMainTerminal(ctx)) freshLaunch?.invalidate()
-    await refresh(ctx)
-    if (isMainTerminal(ctx)) await refreshCompletions(ctx)
-  })
+  for (const event of ["session_switch", "session_branch", "session_clear", "session_tree"]) {
+    pi.on(event, async (_event, ctx) => {
+      if (!isMainTerminal(ctx)) return
+      if (runtime) {
+        runtime.conversation = randomBytes(16).toString("hex")
+        publishEmergencySession(runtime, ctx)
+      }
+      freshLaunch?.invalidate()
+      await refresh(ctx)
+      await refreshCompletions(ctx)
+    })
+  }
   pi.on("agent_end", async (_event, ctx) => {
     await refresh(ctx)
     if (isMainTerminal(ctx)) await refreshCompletions(ctx)
@@ -866,7 +911,7 @@ export default async function instanceControl(pi) {
 
           if (
             state.pendingAction === "restart-now" &&
-            !hasEmergencyGrace(state, ctx, state.pending)
+            !hasEmergencyGrace(state, ctx, state.pending, state.restartOrigin.conversation)
           ) {
             suppressRestart(state)
             return

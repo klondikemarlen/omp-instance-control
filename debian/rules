@@ -36,6 +36,8 @@ override_dh_auto_install:
 	install -D -m 0644 omp/index.js debian/omp-instance-control/usr/share/omp-instance-control/omp/index.js
 	install -D -m 0644 omp/launcher-context.js debian/omp-instance-control/usr/share/omp-instance-control/omp/launcher-context.js
 	install -D -m 0644 omp/command.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command.js
+	install -D -m 0644 omp/command-arguments.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command-arguments.js
+	install -D -m 0644 omp/group.js debian/omp-instance-control/usr/share/omp-instance-control/omp/group.js
 	install -D -m 0644 omp/emergency-restart.js debian/omp-instance-control/usr/share/omp-instance-control/omp/emergency-restart.js
 	install -D -m 0644 omp/fresh-launch.js debian/omp-instance-control/usr/share/omp-instance-control/omp/fresh-launch.js
 	install -D -m 0644 omp/peer-message.js debian/omp-instance-control/usr/share/omp-instance-control/omp/peer-message.js

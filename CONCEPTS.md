@@ -16,7 +16,7 @@ Give an operator or another OMP instance explicit scoped discovery, peer messagi
 
 A control endpoint belongs to a main interactive launch, not a subagent or persisted transcript. Instance identity changes on every boot, including native POSIX restart that can retain the PID. A launcher token binds a handoff to one child launch; it is not a network credential.
 
-A user-facing restart selector may be a unique lowercase hexadecimal prefix of the current instance ID. The client resolves it against one profile/config-root-scoped discovery snapshot, retaining stale registrations when checking ambiguity. No lifecycle request is sent until exactly one record matches; protocol requests, result identities, and restart correlation continue using full 32-character IDs. A session ID identifies the persisted conversation instead and is not a restart selector.
+A user-facing restart selector may be a unique lowercase hexadecimal prefix of the current instance ID. Resolve it against a snapshot of the selected profile and its enrolled peers, retaining stale registrations when checking ambiguity. No targeted lifecycle request is sent until exactly one record matches; protocol requests, result identities, and restart correlation continue using full 32-character IDs. A session ID identifies the persisted conversation instead and is not a restart selector.
 
 ## Resuming Work on a Pull Request
 
@@ -50,12 +50,12 @@ Lookup stays in the selected profile but includes sibling worktrees. Only the te
 
 ## Settled Restart Handoff
 
-1. The client reads a profile/config-root-scoped snapshot and sends one request per selected instance.
+1. The local client or paired group's home reads a discovery snapshot and sends one request per selected instance.
 2. The extension requires a live launcher and a persistent transcript path. Concurrent requests coalesce into one operation. A fresh session may not have materialized its allocated file yet; its request remains pending instead of being confused with an ephemeral session.
 3. After acknowledgement flush and transcript persistence, the extension revalidates the current session/file/cwd/scope and requests public `ctx.shutdown()` once. It does not inspect idle state, register a checkpoint tool, send model messages, or decide whether work is finished.
 4. OMP's interactive shutdown gate owns settlement. In the verified OMP 18.13.3 host, human `/queue` and `=>` prompts enter the normal follow-up queue; shutdown waits for these messages, admitted submissions, active work and pending async-result delivery. Long-running work can delay restart indefinitely. No separate queue persistence or arbitrary crash-survival guarantee is introduced.
 5. During `session_shutdown`, the extension rechecks transcript persistence, context and explicit-exit precedence, then captures the exact session and cwd in a private atomic handoff only for an acknowledged, accepted shutdown. It removes its endpoint after recovery capture. A changed context or explicit user exit suppresses the handoff.
-6. After successful child exit, the launcher validates and consumes the handoff once. An ordinary restart relaunches with inherited terminal streams, the current profile/config root and cwd, and the managed adapter. OMP resolves the session UUID within the saved transcript directory. Legacy child-only and emergency handoffs retain their existing argument handling.
+6. After successful child exit, the launcher validates and consumes the handoff once. An ordinary restart relaunches with inherited terminal streams, the current profile/config root and cwd, and the managed adapter. OMP resolves the session UUID within the saved transcript directory. Legacy child-only handoffs retain their existing argument handling.
 7. The replacement reopens the saved conversation for input, without preparation or continuation messages. Observers require live status matching both `lastRestart.operationId` and `lastRestart.previousInstanceId`; disappearance or PID changes alone never prove completion.
 
 ### Emergency Restart
@@ -138,6 +138,10 @@ Scope includes OMP config root, normalized profile, and effective agent director
 
 Directories are private, owned by the current user, and have trusted non-writable ancestors. Records and sockets are private. Symlink paths and unsafe permissions are rejected. These controls protect against other Unix users, not processes already running under the same account.
 
+[Pairing](_Design/control-group/README.md) links exact scopes, not logins, terminals or paths. `linux/group/` owns the persistent profile key, pinned route and membership service. The home authorizes live operations at one membership revision. A one-use admission binds the receiving profile and exact request; the bridge resolves its own local endpoint. Admission precedes local handoff: withdrawal prevents new admissions, not work already admitted. A separate conversation token changes on a session switch, so an in-flight command cannot follow the terminal to another conversation.
+
+The home observes accepted restarts independently of the caller. Batch progress is in memory; after losing the home process, check live replacement identities rather than assuming completion or resubmitting. Membership decisions persist separately.
+
 ## Reload Versus Restart
 
 Resource discovery/MCP reconnects are not extension-module reload or executable upgrade. OMP 18.8.7's `/reload-plugins` retained an edited extension module in the original isolated investigation; native `/restart` loaded it anew while preserving the session and terminal.
@@ -168,7 +172,7 @@ The launcher does not duplicate OMP's settlement predicate, abort tools, kill si
 
 An ordinary managed `restart` or `restart all` without `now` means settle and exit through OMP, then reopen the exact saved transcript in the same terminal, working directory, and profile/config root. Use OMP's native `-r UUID` selector and scope the lookup to the saved transcript directory, including for transcripts outside the default session store. Do not reconstruct the original launch command or carry its startup arguments into the replacement. Because this path doesn't reinterpret startup arguments, it does not need OMP's parsed extension-flag metadata. Confirm completion only when the matching fresh managed instance is online.
 
-OMP can redirect a resume to a related transcript. If the replacement's public session ID, file, directory, or configuration scope does not match the handoff, the adapter requests shutdown without registering it as the replacement. The controller reports a failure instead of crediting a different conversation. Emergency `now` and legacy paths that reconstruct launch arguments still use their existing compatibility guard.
+OMP can redirect a resume to a related transcript. If the replacement's public session ID, file, directory, or configuration scope does not match the handoff, the adapter requests shutdown without registering it as the replacement. The controller reports a failure instead of crediting a different conversation. Emergency `now` uses the same resume contract with the session ID verified by the owning launcher. Older launchers that reconstruct launch arguments still require the compatibility guard.
 
 ### Parsed Extension-Flag Compatibility Decision
 

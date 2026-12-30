@@ -72,6 +72,21 @@ export function validateRequest(value) {
       "Only status, restart, restart-wrapper, restart-now, and send are supported; resource-only reload is unavailable."
     )
   }
+  if (value.expectedSessionId !== undefined || value.conversation !== undefined) {
+    if (
+      value.action === "status" ||
+      typeof value.expectedSessionId !== "string" ||
+      value.expectedSessionId.length === 0 ||
+      value.expectedSessionId.length > 128 ||
+      typeof value.conversation !== "string" ||
+      !/^[a-f0-9]{32}$/.test(value.conversation)
+    ) {
+      throw new ProtocolError(
+        "INVALID_REQUEST",
+        "A guarded mutation requires a session ID and per-conversation token."
+      )
+    }
+  }
   if (value.action === "send") {
     if (
       !value.message ||

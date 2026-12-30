@@ -29,6 +29,9 @@ func restartRow(row cli.Row, showSession bool) progressLine {
 	}
 
 	line := restartStatusText(row.Status) + "  " + displayInstanceID(id)
+	if row.Member != "" {
+		line += "  " + safeTerminalText(row.Member)
+	}
 	if row.Data != nil && row.Data.LastRestart != nil && row.Status == "restarted" {
 		line += " -> " + displayInstanceID(row.Data.InstanceID)
 	}

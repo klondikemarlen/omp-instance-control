@@ -38,12 +38,13 @@ function replacement(t) {
       emergencyCwd: directory,
     },
   }
-  const state = { launch, instanceId: "d".repeat(32) }
+  const state = { launch, instanceId: "d".repeat(32), conversation: "e".repeat(32) }
   publishEmergencySession(state, ctx)
   return { ctx, state }
 }
 
-test("a different conversation cannot consume the emergency continuation", (t) => {
+test("when a different conversation opens, it cannot consume the emergency continuation", (t) => {
+  // Arrange
   const { state, ctx } = replacement(t)
   const submissions = []
   const api = { sendMessage: (message) => submissions.push(message) }
@@ -52,6 +53,7 @@ test("a different conversation cannot consume the emergency continuation", (t) =
     sessionManager: { ...ctx.sessionManager, getSessionId: () => "different" },
   }
 
+  // Act and Assert
   continueEmergencyRestart(api, state, other)
   assert.deepEqual(submissions, [])
   continueEmergencyRestart(api, state, ctx)
@@ -61,7 +63,8 @@ test("a different conversation cannot consume the emergency continuation", (t) =
   )
 })
 
-test("a submission that throws after handoff is not repeated on adapter rebind", (t) => {
+test("when submission throws after handoff, rebinding does not repeat it", (t) => {
+  // Arrange
   const { state, ctx } = replacement(t)
   const submissions = []
   const api = {
@@ -70,12 +73,18 @@ test("a submission that throws after handoff is not repeated on adapter rebind",
       throw new Error("host disconnected after submission")
     },
   }
+  // Act
   continueEmergencyRestart(api, state, ctx)
   revokeEmergencySession(state)
-  const rebound = { launch: state.launch, instanceId: "e".repeat(32) }
+  const rebound = {
+    launch: state.launch,
+    instanceId: "e".repeat(32),
+    conversation: "f".repeat(32),
+  }
   publishEmergencySession(rebound, ctx)
   continueEmergencyRestart(api, rebound, ctx)
 
+  // Assert
   assert.deepEqual(
     submissions.map((submission) => submission.options),
     [{ triggerTurn: true, deliverAs: "followUp" }]
@@ -83,15 +92,23 @@ test("a submission that throws after handoff is not repeated on adapter rebind",
   assert.match(submissions[0].message.content, /Do not repeat a completed or uncertain action/)
 })
 
-test("an emergency grace permit cannot follow a session switch or authorize a later operation", (t) => {
+test("when a session or operation changes, the earlier grace permit is invalid", (t) => {
+  // Arrange
   const { state, ctx } = replacement(t)
   const operationId = "accepted"
   writeFileSync(
     path.join(state.launch.directory, "emergency-grace.json"),
     JSON.stringify({ ...state.emergencySession, operationId })
   )
-  assert.equal(hasEmergencyGrace(state, ctx, operationId), true)
+
+  // Act and Assert
+  assert.equal(hasEmergencyGrace(state, ctx, operationId, state.conversation), true)
   assert.equal(hasEmergencyGrace(state, ctx, "unrelated"), false)
+
+  const originalConversation = state.conversation
+  state.conversation = "f".repeat(32)
+  assert.equal(hasEmergencyGrace(state, ctx, operationId, originalConversation), false)
+  assert.equal(hasEmergencyGrace(state, ctx, operationId, state.conversation), false)
 
   revokeEmergencySession(state)
   const next = {

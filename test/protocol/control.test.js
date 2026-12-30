@@ -91,6 +91,32 @@ test("when send payloads are validated, literal text survives and malformed boun
   )
 })
 
+test("when a mutation pins a conversation, both guard fields are required together", () => {
+  // Arrange
+  const request = createMessageRequest(instanceId, "Peer context", "followUp")
+  const guarded = {
+    ...request,
+    expectedSessionId: "session-1",
+    conversation: "a".repeat(32),
+  }
+
+  // Act and Assert
+  assert.deepEqual(validateRequest(guarded), guarded)
+  assert.deepEqual(validateRequest(request), request)
+  for (const fields of [
+    { expectedSessionId: undefined },
+    { expectedSessionId: "" },
+    { expectedSessionId: "😀".repeat(65) },
+    { conversation: undefined },
+    { conversation: "A".repeat(32) },
+  ]) {
+    assert.throws(() => validateRequest({ ...guarded, ...fields }), { code: "INVALID_REQUEST" })
+  }
+  assert.throws(() => validateRequest({ ...guarded, action: "status", message: undefined }), {
+    code: "INVALID_REQUEST",
+  })
+})
+
 test("when responses belong to another launch or request, validation rejects them", () => {
   // Arrange
   const request = createRequest(instanceId, "restart", "request-1")

@@ -177,6 +177,7 @@ type Record struct {
 	PID                 int      `json:"pid"`
 	CWD                 string   `json:"cwd"`
 	SessionID           string   `json:"sessionId"`
+	Conversation        string   `json:"conversation,omitempty"`
 	SessionFile         *string  `json:"sessionFile"`
 	LauncherManaged     bool     `json:"launcherManaged"`
 	State               string   `json:"state"`
@@ -202,12 +203,14 @@ type Message struct {
 
 // Request is one versioned operation addressed to a specific OMP process.
 type Request struct {
-	Version      int           `json:"version"`
-	InstanceID   string        `json:"instanceId"`
-	RequestID    string        `json:"requestId"`
-	Action       string        `json:"action"`
-	NativeTarget *NativeTarget `json:"nativeTarget,omitempty"`
-	Message      *Message      `json:"message,omitempty"`
+	Version           int           `json:"version"`
+	InstanceID        string        `json:"instanceId"`
+	RequestID         string        `json:"requestId"`
+	Action            string        `json:"action"`
+	ExpectedSessionID string        `json:"expectedSessionId,omitempty"`
+	Conversation      string        `json:"conversation,omitempty"`
+	NativeTarget      *NativeTarget `json:"nativeTarget,omitempty"`
+	Message           *Message      `json:"message,omitempty"`
 }
 
 // Error is a correlated protocol-level rejection returned by an OMP process.
@@ -372,17 +375,18 @@ func ValidateRequest(request Request) error {
 	if err := ValidateInstanceID(request.InstanceID); err != nil {
 		return err
 	}
-	requestIDLength := 0
-	for _, character := range request.RequestID {
-		requestIDLength += utf16.RuneLen(character)
-	}
-	if request.RequestID == "" || requestIDLength > 128 {
+	if !validIdentifier(request.RequestID) {
 		return &Error{Code: "INVALID_REQUEST", Message: "Expected a bounded nonempty request identifier."}
 	}
 	switch request.Action {
 	case "status", "restart", "restart-wrapper", "restart-now", "send":
 	default:
 		return &Error{Code: "UNSUPPORTED_ACTION", Message: "Only status, restart, restart-wrapper, restart-now, and send are supported; resource-only reload is unavailable."}
+	}
+	if request.ExpectedSessionID != "" || request.Conversation != "" {
+		if request.Action == "status" || !validIdentifier(request.ExpectedSessionID) || !instancePattern.MatchString(request.Conversation) {
+			return &Error{Code: "INVALID_REQUEST", Message: "A mutation's conversation guard requires a bounded session ID and a complete conversation token."}
+		}
 	}
 	if request.Action == "send" {
 		if request.Message == nil || strings.TrimSpace(request.Message.Text) == "" || len(request.Message.Text) > 16*1024 {
@@ -406,6 +410,17 @@ func ValidateRequest(request Request) error {
 		}
 	}
 	return nil
+}
+
+func validIdentifier(value string) bool {
+	length := 0
+	for _, character := range value {
+		length += utf16.RuneLen(character)
+		if length > 128 {
+			return false
+		}
+	}
+	return length != 0
 }
 
 // ValidateResponse checks that a response is structurally valid and belongs to request.
@@ -432,6 +447,9 @@ func ValidateRecord(record Record, scope Scope) error {
 	}
 	if record.PID <= 0 || int64(record.PID) > 1<<53-1 {
 		return fmt.Errorf("Invalid instance record fields: %s", record.InstanceID)
+	}
+	if record.Conversation != "" && !instancePattern.MatchString(record.Conversation) {
+		return fmt.Errorf("Invalid instance record conversation token: %s", record.InstanceID)
 	}
 	return nil
 }

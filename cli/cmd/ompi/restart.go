@@ -14,12 +14,14 @@ import (
 
 	"github.com/klondikemarlen/omp-instance-control/cli"
 	"github.com/klondikemarlen/omp-instance-control/linux"
+	"github.com/klondikemarlen/omp-instance-control/linux/group"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
 const restartUsage = "ompi control restart ID|all [now] [--profile NAME] [--json]"
 const restartHelp = "Usage: " + restartUsage + `
   ID may be a unique lowercase hexadecimal prefix.
+  After pairing, ID and all select across the entire private group.
   Without now, OMP settles active and queued work without sending a message,
   then replaces the native ompi wrapper and OMP. Explicit exit suppresses relaunch.
   With now, the same wrapper interrupts and reloads OMP and its plugins,
@@ -42,10 +44,6 @@ func runRestart(transport cli.Transport, scope protocol.Scope, selection restart
 
 	// Snapshot the caller's identity before the selected child can start exiting.
 	localRegistrations := localRestartRegistrations(scope)
-
-	if selection.isEmergency {
-		fmt.Fprintln(os.Stderr, "Emergency restart may lose unsaved work.")
-	}
 
 	var renderer *restartRenderer
 	if !jsonOutput {
@@ -209,6 +207,7 @@ func selectedOwnRestartStatus(rows []cli.Row, localRegistrations map[string]int,
 // make selecting that child slow exactly when restart now is needed.
 func completeRestartTargets(args []string) (int, error) {
 	flags := flag.NewFlagSet("ompi control _restart-targets", flag.ContinueOnError)
+	running := flags.Bool("running", false, "only running instances")
 	profile := flags.String("profile", "", "OMP profile")
 	if err := flags.Parse(args); err != nil {
 		return 0, usageError(err.Error())
@@ -220,9 +219,35 @@ func completeRestartTargets(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	kind := "targets"
+	if *running {
+		kind = "running"
+	}
+	suggestions, err := group.SuggestionsFor(scope, kind)
+	if err != nil {
+		return 1, err
+	}
+	if suggestions.Linked {
+		for _, id := range suggestions.Targets {
+			fmt.Println(id)
+		}
+		return 0, nil
+	}
 	transport, err := linux.NewTransport(scope)
 	if err != nil {
 		return 1, err
+	}
+	if *running {
+		rows, err := cli.ListInstances(transport)
+		if err != nil {
+			return 1, err
+		}
+		for _, row := range rows {
+			if row.Status == "online" && row.Record != nil {
+				fmt.Println(row.Record.InstanceID)
+			}
+		}
+		return 0, nil
 	}
 	records, err := transport.ReadRecords()
 	if err != nil {

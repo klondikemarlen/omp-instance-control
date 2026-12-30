@@ -133,6 +133,34 @@ func TestCreateAndValidateRequests(t *testing.T) {
 	}
 }
 
+func TestRequestConversationGuardRequiresCompleteMutationBinding(t *testing.T) {
+	request, err := CreateRequest(strings.Repeat("a", 32), "restart-now")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.ExpectedSessionID = strings.Repeat("😀", 64)
+	request.Conversation = strings.Repeat("b", 32)
+	if err := ValidateRequest(request); err != nil {
+		t.Fatalf("valid guard was rejected: %v", err)
+	}
+
+	for _, guard := range []struct {
+		action, sessionID, conversation string
+	}{
+		{"restart-now", "", request.Conversation},
+		{"restart-now", request.ExpectedSessionID, ""},
+		{"restart-now", request.ExpectedSessionID + "a", request.Conversation},
+		{"restart-now", "session", strings.Repeat("B", 32)},
+		{"status", "session", request.Conversation},
+	} {
+		invalid := request
+		invalid.Action, invalid.ExpectedSessionID, invalid.Conversation = guard.action, guard.sessionID, guard.conversation
+		if err := ValidateRequest(invalid); err == nil {
+			t.Errorf("accepted invalid conversation guard: %+v", guard)
+		}
+	}
+}
+
 func TestMessageRequestRejectsInvalidDeliveryAndOversizedText(t *testing.T) {
 	instanceID := strings.Repeat("a", 32)
 	for _, invalid := range []Request{

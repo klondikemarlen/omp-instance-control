@@ -1,90 +1,125 @@
 # One Private ompi Control Group
 
-Design proposal for [#196](https://github.com/klondikemarlen/omp-instance-control/issues/196), **not shipped behavior**. Today [ompi](../../README.md) controls one local scope. The proposed change makes the group the default for live controls. You would add profiles once, not pair every terminal. No group names, remote flags or third command to manage a roster.
+The approved design for [#196](https://github.com/klondikemarlen/omp-instance-control/issues/196), not a record of shipped behavior or runtime verification. Pair OMP profiles once, then control their current and future participating sessions as one private group. Each profile starts alone; unpaired profiles keep working locally. There is no initialization command, group picker or remote mode.
 
-## What Changes for the Operator
+## Pair Two Accounts on One Screen
 
-- Run `ompi control add` on both sides. Review exactly which profiles will gain control of one another. Once approved, current and future managed sessions participate, including after reboot. A profile with no links works as it does today.
-- `ompi control list` shows members by machine, account and profile, even with zero sessions. Distinguish **online, empty** from **unreachable**. The shell, `/ompi`, JSON and completion see the same authorized scope. `--profile` selects the local starting profile, not a way around enrollment.
-- Every member can list, send, steer and restart across the group. `restart all` includes every location, including in existing scripts. Show that consequence before approval. Bare `/ompi restart` still means this terminal. File cleanup, restore and recovery stay local.
-- Run `ompi control remove` to revoke another profile or select yourself to leave. Removing a profile does not stop its local sessions.
+Only one desktop has to be visible at a time. The same exchange works between Linux accounts on one computer and between computers with a private network route.
 
-![Two groups on a desktop and laptop merge into one group with eleven sessions.](merge.png)
+```bash
+# A: Export a public card and transfer it privately to B.
+ompi control identity > a.ompi
+
+# B: Verify A, request the connection and save the reply as b.ompi.
+ompi control join ./a.ompi
+
+# A: Use the reply and enter B's separate one-use code when prompted.
+ompi control join ./b.ompi
+```
+
+A can instead run `ompi control join forest-silver-ocean-stone-breeze` with B's actual word fingerprint. Neither a shared clipboard nor simultaneous prompts are needed.
+
+![A exports a card, B requests the connection and saves a reply, and A verifies B and enters the code. Populated groups require A's full review followed by B's approval.](join.png)
+
+[Edit the pairing diagram](join.mmd)
+
+1. **A exports.** `identity` shows A's stable word fingerprint and full key fingerprint. Redirecting stdout exports a fresh, expiring public card, not a new identity. Transfer the card privately to B.
+2. **B requests.** `join` reads A's card. Verify A, review the effect and choose to request the connection. Save B's reply card, note B's words and carry the one-use code separately from the file. No roster or control is granted by the request.
+3. **A confirms.** Back on A, join using B's reply file or B's actual words. Verify B, enter the code interactively and confirm. Keep the code out of arguments, cards, logs, completion and transcripts.
+4. **Finish the merge.** For standalone profiles, B's request and A's confirmation are the two approvals. For populated groups, the first decisions authenticate the exchange. A then reviews and approves the full resulting membership, including offline members, A's surviving home and administrator. Back on B, run `ompi control join A-WORDS` with A's actual words to resume the pending exchange. B reviews and approves the same result. No live roster or control is available to the other group until commit.
+
+Cancellation before commit leaves both groups intact. A changed key, wrong code, expired attempt or changed membership cannot approve the merge. If a final response is lost, resume the pending exchange to find the recorded outcome, not to submit a second merge.
+
+## What Does `join` Look Up?
+
+A word fingerprint names a public key, not a network address. A card carries the full key and the private route.
+
+- **`join WORDS`** matches an exact fingerprint against this profile's local, unexpired pending exchanges. Resume a unique match. If unknown, supply the card file and check that its key gives the expected words. Do not guess between ambiguous matches; select the intended exchange by its card and check the full key.
+- **`join PATH`** reads exactly the chosen file. Quote paths with spaces in the shell; use `./` for a filename shaped like a word fingerprint. Missing, invalid or mismatched files do not become network lookups. OMP uses a local file prompt, not shell evaluation.
+- Reading a card authorizes nothing. There is no public directory, LAN scan or automatic search of local folders. A join requires explicit interactive decisions.
+
+![The file and words forms converge on one verified card. Unknown or ambiguous words require a specific file rather than a network lookup or a guess.](lookup.png)
+
+[Edit the lookup diagram](lookup.mmd)
+
+### The Same Commands Everywhere
+
+| Entry Point                    | Export                           | Pair                                                  | Withdraw My Profile  | Revoke Another Profile      |
+| ------------------------------ | -------------------------------- | ----------------------------------------------------- | -------------------- | --------------------------- |
+| Native shell                   | `ompi control identity > a.ompi` | `ompi control join WORDS` or `ompi control join PATH` | `ompi control leave` | `ompi control revoke WORDS` |
+| Managed `ompi` terminal        | `/ompi identity`                 | `/ompi join WORDS` or `/ompi join PATH`               | `/ompi leave`        | `/ompi revoke WORDS`        |
+| Ordinary `omp` with the plugin | `/ompi identity`                 | `/ompi join WORDS` or `/ompi join PATH`               | `/ompi leave`        | `/ompi revoke WORDS`        |
+
+In OMP, `identity` offers **Save card**. All three entry points operate on the same membership for the same local profile. An unwrapped controller does not become a managed target. `--profile` selects the local starting profile; it cannot bypass enrollment.
+
+Help and Bash and slash completion use the same verbs. Joining completion uses only local pending fingerprints and file paths; revocation completion uses only authorized member names when available. Help and completion do not create identities, contact unknown peers or change membership. They never suggest a code.
+
+## What Joining Changes
+
+![Separate groups merge into one roster. Profile A's home and its account's administrative authority survive.](merge.png)
 
 [Edit the merge diagram](merge.mmd)
 
-## Who Can Do What
+- `ompi control list` shows members and running instances. An online profile with no sessions is not an unreachable profile. Listing, status, JSON, autocomplete, messaging, steering and targeted restart use the authorized group scope. Other accounts and profiles stay out; future launches of a member profile participate.
+- Any member can run `ompi control restart all` across the group. Bare `/ompi restart` still refers to this terminal. Cleanup, restore and recovery stay local.
+- `leave` permanently withdraws only the current profile; it takes no target. `revoke WORDS` lets the administrator withdraw another member, including an offline member, without that member's cooperation. Confirm the exact departing key and effect. Both keep the departing profile's local ompi and conversations usable. Neither is a temporary disconnect; returning requires fresh mutual approval.
+- Profile A's service is the group's home. Administrative authority remains with the account that owns it, separate from A's profile membership. If A's profile leaves, its account still administers the group through that home; leaving does not keep that profile's live member access or select a new administrator.
 
-**Profiles operate sessions.** Give each enrollment its own key pair. Bind the public key to a host, Linux account and [OMP scope](../../protocol/README.md), including the config root and effective agent directory. Keep paths local. Require the original enrollment credential, not just a matching path, UID or name. Never regenerate a missing credential under an existing membership. A recreated profile needs fresh approval; a copied private credential is a compromise, not something a name check can detect.
+## Identity and Trust
 
-**People change membership.** An agent with a shell can act as its Linux user. Assume it can request every live control that user can, including steering a tool-using agent. It must not be able to approve a merge, change the trusted service or replace a membership file. Neither membership nor messages confer shell, transcript or approval APIs. Enroll only accounts under your exclusive control. Root compromise, control of the trusted approval surface and deliberate forwarding by a trusted member are outside this boundary.
+**Trust participating computers and accounts.** The design protects against outsiders, impersonation and accidental enrollment, not software already running with the owner's privileges. Membership grants no shell, transcripts, tool approval or administrative rights. `send` and `steer` deliver peer context, not user authority.
 
-**One private service decides membership.** Run it independently of OMP, under a separate service account with protected keys and durable state. It can host isolated records for the two local profiles before they merge. Each group has one opaque ID, one authoritative membership revision and one home service. The service is trusted with routing, live metadata and message contents. It is not a cloud account, public directory or another OMP session. Removing a profile on the home computer does not remove the service.
+**One dedicated key per profile.** Bind the key to the local account and [OMP scope](../../protocol/README.md), including the config root and effective agent directory. Keep private keys local. A word fingerprint is derived from the public key and survives restarts. A changed key or recreated profile needs fresh pairing.
 
-Do not require a running service for an unlinked installation. On first `add`, the protected service creates a pending identity for the local profile. Verify the actual local binding on its trusted screen before releasing a card. Keep enrollment and the home pin outside agent-writable configuration. Neither a missing local file nor a newly issued profile key can reset a linked group. Discard an abandoned first enrollment without changing the existing local scope.
+**Cards introduce; they do not authorize.** Cards carry versioned public keys, a private route and expiring exchange details. They carry no usernames, hostnames, profile names, paths, session data, roster, private keys or code. A private IP address and port can still reveal network details; transfer cards privately. Authenticate the exchange and verify possession of the exact pinned keys. Verify full fingerprints over trusted transfer or by independent comparison. Words, the one-use code and possession of both cards are not membership credentials.
 
-This trades availability for reliable removal. Separate peer allowlists let two disconnected peers keep using yesterday's permissions. As with [online authorization checks (RFC 7662, Section 4)](https://www.rfc-editor.org/rfc/rfc7662.txt), caching a positive answer creates a revocation window. Route cross-profile operations through the home service, with no direct fallback or reusable permission. Do not add consensus, a shared group password or a new cryptographic handshake.
+## One Membership Decision
 
-## Add on One Screen
+The home service runs independently of OMP sessions and owns the authoritative roster and revision. A's home coordinates the merge. Approvals are bound to the exchange and both exact membership revisions. For populated groups, both administrators approve the same complete union, surviving home and administrator. A roster change during review invalidates the proposal.
 
-![Exchange public cards across desktop switches, check both fingerprints and approve the same proposed membership twice or stop.](add.png)
+After B's home prepares the approved change, it freezes conflicting membership changes and cross-profile admission until it learns A's recorded decision. A commits only against the agreed revisions and records the outcome before reporting it. If there is no confirmed decision, B remains frozen; timeout alone cannot roll back a prepared decision. A recorded abort preserves both groups. A recorded commit leaves only A as the group's live authority.
 
-[Edit the enrollment diagram](add.mmd)
+Recovery uses the homes pinned during the approved exchange. B resolves a prepared decision through A's pinned home, not through a peer's suggested route. Returning members authenticate to their pinned former home to learn the committed handoff, then authenticate to the pinned successor and recheck current membership there. Do not follow an arbitrary redirect or restore an old roster as current. A partition can delay recovery; it cannot create another authority.
 
-1. **Exchange public cards.** Start `add` in the first account. Carry its card to the second, start `add` there and bring the second card back. A file on media you control works without a shared clipboard. Keep progress across desktop switches. Each card has a one-use proposal identifier and expiry, profile and service public keys, and a private route. No session data, member list or bearer secret. Import only parses data; it never dials, executes a command or prompts the other side.
-2. **Verify before disclosure.** Compare the full SHA-256 fingerprints of the profile and service keys against the other side's trusted display or an independent trusted copy, not text beside the imported keys. Each side explicitly permits contact with that exact peer for review. Only then allow the two services to authenticate each other and exchange membership snapshots for the protected reviewers. Check possession of the initiating profile keys too. No live session discovery or control yet. A third party with both cards cannot enter review.
-3. **Approve twice.** Each side's protected approval screen shows both source groups, every member's host, account, profile and key fingerprint, the resulting home service and administrator, and the controls granted. Escape untrusted labels; do not hide entries or rely on abbreviated names. The same person can review each side in turn. A single confirmation cannot count for both.
-4. **Commit exactly that merge.** Bind each decision to the side, both group IDs and revisions, complete member and key sets, resulting authority, operation ID and expiry. Generate the review from protected state, not CLI prose. Reject duplicates, conflicts, changes, replay, expired decisions or either refusal. Before commit, cancellation leaves both memberships intact. Resume `add` to learn an uncertain decision, not to submit it twice.
+## Connections and Withdrawal
 
-### A Human Check Outside the Agent Shell
+![Loopback or explicitly selected private networking reaches the same mutual TLS and membership checks before a profile uses its own private local socket.](routes.png)
 
-Proposed Linux baseline: an administrator provisions a system-owned approval surface on a dedicated local virtual console. The wizard directs the operator there; it never collects credentials. The operator opens the trusted console independently, chooses the pending operation and checks the actual details. Use a dedicated, non-caching [PAM authentication](https://man7.org/linux/man-pages/man3/pam_authenticate.3.html) and [account check](https://man7.org/linux/man-pages/man3/pam_acct_mgmt.3.html) for the required operator on each decision. Require a fresh factor unavailable to the agent. Only the protected approver can record a one-use decision with the service. No authorization token returns to the caller.
+[Edit the route diagram](routes.mmd)
 
-For a standalone profile require its verified local owner; for an existing group require its designated administrator. Establish this mapping under system policy, never from an imported card. The initiating side's home and administrator survive the merge, explicitly shown to both sides. Any member can initiate a request; none becomes an administrator by joining. Removal requires the group administrator; a profile owner can approve only their own departure without that administrator. No cooperation from the removed profile is required to expel it.
+Use one protocol over mutual TLS 1.3 with exact profile key pins. The default is loopback TCP. To pair across machines, set `OMPI_CONTROL_ADDRESS` to the local service's private IP address at initial enrollment on each machine. A private network provides reachability, never permission. There is no public listener, public directory, SSH login, cloud account or Tern dependency. A future tunnel could carry the same protocol without becoming an authority.
 
-Apply the same protected review to `remove`: show the exact departing key, remaining members and continuing administrator. Bind approval to that action and current revision. Administration belongs to a person, not to a profile key. Leaving with a profile does not transfer or revoke the person's separate administrative role. If the operator no longer trusts that administrator or host, do not rely on removing its profile to secure the group.
+Keep per-user Unix sockets private. Profiles use their own scoped local registrations and sockets; no peer dials another account's instance socket. The home checks current membership before cross-profile operations. A receiving bridge authenticates the pinned home and rechecks admission for the specific target and request before handing it to local OMP. There is no generic remote command or socket proxy.
 
-This requires system integration, not just a plugin. Prove that the agent cannot read or drive the console, edit the service or policy, supply the factor, reuse a prior grant or substitute another request. If the platform cannot isolate this flow, disable membership changes, not local ompi. A normal terminal prompt, unlocked SSH agent, security-key touch without a trusted review, or [cached polkit authorization](https://polkit.pages.freedesktop.org/polkit/polkit.8.html) is insufficient. Authentication identifies the operator; [transaction authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) binds their decision to what they saw.
-
-### One Decision, Even Across Machines
-
-On one machine, use a single durable transaction: compare both revisions, consume both approvals, replace the first membership with the union, advance its revision and retire the second ID. No old group remains active alongside the new one.
-
-For separate homes, use [two-phase commit](https://www.postgresql.org/docs/17/sql-prepare-transaction.html) semantics. The first home coordinates. After both approvals, each home durably prepares the exact change and freezes conflicting writes and cross-profile admission. Commit only after both prepare. Persist the final decision before announcing it. An undecided participant stays frozen until it learns the recorded outcome; timeout is not rollback. On abort discard approvals and unfreeze unchanged groups. Do not report cancellation after commit. This can block during a partition; it avoids two competing authorities.
-
-A retiring home keeps only a protected handoff to the approved successor for returning members. Authenticate to the old pinned home, verify the specific committed transition, then authenticate to the pinned successor. Require current membership there before any access. Never follow an arbitrary redirect. A missing chain or lost authority requires protected recovery and fresh enrollment, not trust on first use or restoring an old roster as current.
-
-## Connections and Removal
-
-Borrow [OpenSSH's public-key fingerprints](https://man.openbsd.org/ssh-keygen.1) and [Syncthing's certificate allowlist](https://docs.syncthing.net/users/security.html), not login keys, shell access, automatic introductions or discovery broadcasts. Use standard TLS 1.3 with mutual certificate verification and exact public-key pins on every profile-to-service and service-to-service connection. Use [Go's TLS library](https://pkg.go.dev/crypto/tls#Config), private trust roots and role checks; disable session resumption and early data for this design. A valid channel proves key possession, not current authorization.
-
-- **Same machine first:** each profile's local bridge connects to a separate service-owned [pathname Unix socket](https://man7.org/linux/man-pages/man7/unix.7.html). Use a short, non-listable protected directory and grant only the intended UID traversal and socket access. Verify kernel peer credentials as an additional local check. Never open the existing private runtime tree to another UID. Only the local bridge talks to its own sessions; the service must not execute as those users or accept arbitrary local socket paths.
-- **Across machines:** use explicit private routes, for example over a VPN. No public ompi port, username lookup, discovery scan, SSH server or Tern dependency. A future supported [Tern route](https://docs.stencil.so/tern/guide/remote.html) can carry the same authenticated stream. Attaching a pane or phone never enrolls a profile. Private discovery does not promise to hide traffic or service existence from the OS or network operator.
-
-Serialize removal with admission at the home. On every request, including status, completion and results, check the authenticated caller, recipient and current revision. On removal, advance the revision, deny the old key, invalidate pending proposals and outstanding unsent work, close affected streams and discard stale completion data. Returning bridges must refresh before displaying data. A removed profile returns to standalone operation; rejoining requires a new enrollment. Previously disclosed information cannot be erased.
-
-**Define the race precisely.** Stop new admissions at the removal decision. A receiving bridge must revalidate a specific request with the home immediately before local handoff; never save a grant for later. Track handoffs already authorized until acknowledged or fenced. Show removal as pending for any unresolved handoff rather than promising it could not have reached OMP. A disconnected, idle member needs no acknowledgement. On reconnect discard old work and recheck membership before serving anything. Already accepted work can finish; never replay an unknown outcome.
-
-If the home is unreachable, no cross-profile operation or group change can be authorized, even between two members on the same network. Show **membership unavailable**. Keep local sessions and explicit local controls usable. Never silently reinterpret group `all` as local success. An offline operator may disconnect locally, but `remove` must not claim group revocation until the home records it. If the home itself is compromised, isolate it and enroll afresh under a trusted authority.
+The home records `leave` and `revoke` against current membership and fences stale work. After withdrawal, reconnecting with old state does not regain access. Already accepted work can finish; an unknown delivery is not replayed. If the home cannot verify membership, refuse cross-profile operations, keep local controls available and do not claim a withdrawal completed. Never report a local-only restart as group success.
 
 ## Restart the Whole Group
 
-![A batch restarts eight desktop and three laptop sessions. A separate unreachable member makes the result incomplete.](restart-all.png)
+![Example: eight desktop and three laptop launches restart, but an unreachable member makes coverage incomplete.](restart-all.png)
 
 [Edit the restart diagram](restart-all.mmd)
 
-The home takes one membership snapshot and gathers each reachable profile's launch snapshot once. Deduplicate by enrolled profile key and full launch ID, not PID, route or title. Resolve prefixes across the group, including stale registrations. Reject ambiguous or incomplete prefix lookups. Bind addressed work to the selected launch and conversation generation; the receiver rejects switches, replacements and unsupported peers rather than retargeting. Keep `send` and `steer` as distinct [peer deliveries](../../protocol/README.md), never broadcasts or user instructions.
+The home snapshots current members and participating launches for a batch. Deduplicate by enrolled profile key and full launch ID, not by PID, route or title. Resolve target IDs unambiguously. Bind addressed work to the selected launch and conversation; reject a switched conversation or replaced launch instead of retargeting. Never redispatch an unknown result or include later arrivals in the same batch.
 
-The service owns batch observation outside every restarting terminal. Bind each target to the batch, original launch and accepted operation ID. Recheck authorization before dispatch; never add later arrivals or redispatch to a replacement. Keep only protected correlation and outcome records across disconnects, not queued commands. The external CLI follows progress; a restarting slash caller need not wait on itself. Show the latest batch in `list` after reattachment. Lost evidence means unknown, not a retry.
+The home observes batch results independently of any restarting caller. A verified replacement must match the original launch and operation. Report unreachable members, refusals, explicit exits and unknown results separately, including if the caller restarts. Honest incomplete coverage matters even when all reachable targets restart.
 
-Count a restart only on a fresh live identity confirming the original launch and operation. Count a confirmed explicit exit separately. Show refusals, pending work and unreachable members even if their session count is unknown. Ordinary restart waits for OMP settlement without escalation. Only explicit trailing `now` requests [emergency restart](../Restart-Now.md); only the owning launcher may interrupt its verified child. Neither service nor controller signals a discovered PID.
+Ordinary restart preserves OMP settlement, conversation, directory, profile and available model. Only a trailing `now` requests [emergency restart](../Restart-Now.md), and only the owning launcher can interrupt its verified child. Neither the controller nor the group service signals a discovered PID.
 
-## Proof Required Before Shipping
+## Acceptance Scenarios
 
-1. In isolated Linux accounts, complete enrollment on one screen, reboot, then list, complete, send, steer and restart from both sides. Verify a third account with both public cards learns no roster. Try agent-only approval, cancellation, a substituted key and replay of a prior approval. None changes membership.
-2. Merge populated groups. Change one membership during review, then disconnect between prepare and decision. Verify stale approvals fail and recovery yields exactly one decision. Remove an online and an offline member, partition the home, reconnect with old credentials and race a removal against delivery. Verify no stale admission, false completion or silent rejoin. Exercise self-removal.
-3. With eight plus three sessions, check eleven unique replacements, original conversations, directories, profiles and available models. Repeat with an unreachable member, a duplicate route, a switched conversation, a restarting observer and an explicit `all now`. Check incomplete reporting and no duplicate actions. These are acceptance scenarios, not claims of runtime verification.
+Issue #196 owns the runtime acceptance checks. The diagrams illustrate intended behavior, not observed runs:
+
+1. Pair two Linux accounts using the shell, managed OMP and plugin-only OMP interchangeably. Exercise both `join` forms, quoted paths, missing and ambiguous matches, real completion and relaunch. Verify a third account with both cards has no roster or live control.
+2. Merge populated groups across a private network. Test mismatched identities, stale or replayed replies, wrong codes, unilateral approval, membership changes, cancellation and lost acknowledgements. Verify prepared recovery through the pinned homes produces one recorded decision.
+3. Restart eight plus three launches from either side and verify distinct replacements. Repeat with a duplicate route, an unreachable member, an ambiguous ID, a switched conversation, a restarting caller and `all now`.
+4. Exercise `leave` and `revoke` separately, including an offline member, an existing connection, an admission race and an unavailable home. Verify local use remains available and no stale access or silent rejoin is possible.
 
 ## Maintaining the Diagrams
 
-From this directory, render each `.mmd` with [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli) 12.2.0: `mmdc -i merge.mmd -o merge.png -s 2` and likewise for `add` and `restart-all`. Review the PNGs alongside their sources and commit each pair together.
+From this directory, render each source with [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli) 12.2.0. Review the PNGs alongside their sources and commit each pair together.
+
+```bash
+for diagram in join lookup merge routes restart-all; do
+  mmdc -i "$diagram.mmd" -o "$diagram.png" -s 2
+done
+```
