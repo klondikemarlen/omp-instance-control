@@ -117,6 +117,7 @@ test(
 
       const ui = createCommand(ctx)
       const restarting = Promise.withResolvers()
+      let initialFrame
       let cancel
       ctx.ui.onTerminalInput = (handler) => {
         cancel = () => handler("\u0003")
@@ -124,6 +125,7 @@ test(
         return () => t.signal.removeEventListener("abort", cancel)
       }
       ctx.ui.setWidget = (_key, frame) => {
+        initialFrame ??= frame?.[0]
         if (removed && frame?.[0].includes("1 restarting")) {
           restarting.resolve(frame[0])
         }
@@ -139,6 +141,7 @@ test(
       // Assert
       assert.equal(peer.requests.length, 1)
       assert.equal(peer.requests[0].action, "restart-wrapper")
+      assert.match(initialFrame, /1 waiting/)
       assert.match(pendingFrame, /1 restarting/)
       assert.equal(notificationsBeforeCancel, 0)
       assert.deepEqual(cancellation, { consume: true })
