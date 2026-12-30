@@ -12,7 +12,7 @@ export function publishEmergencySession(state, ctx) {
   if (!launch.emergencyInstanceId) return
   const canPublish =
     process.ppid === launch.pid &&
-    !launch.restartError &&
+    (launch.supportsResumeOnlyEmergency === true || !launch.restartError) &&
     !state.exitRequestedSessionId &&
     !state.closing
   const sessionFile = canPublish ? ctx.sessionManager.getSessionFile() : undefined
@@ -31,6 +31,7 @@ export function publishEmergencySession(state, ctx) {
     pid: process.pid,
     sessionId,
     sessionFile,
+    conversation: state.conversation,
     cwd: ctx.cwd,
   }
   const filename = path.join(launch.directory, "emergency-session.json")
@@ -46,7 +47,7 @@ export function revokeEmergencySession(state) {
   rmSync(path.join(state.launch.directory, "emergency-session.json"), { force: true })
 }
 
-export function hasEmergencyGrace(state, ctx, operationId) {
+export function hasEmergencyGrace(state, ctx, operationId, expectedConversation) {
   if (!state.launch.emergencyInstanceId || process.ppid !== state.launch.pid) return false
   try {
     const permit = JSON.parse(
@@ -61,6 +62,8 @@ export function hasEmergencyGrace(state, ctx, operationId) {
       permit.pid === process.pid &&
       permit.sessionId === ctx.sessionManager.getSessionId() &&
       permit.sessionFile === ctx.sessionManager.getSessionFile() &&
+      (expectedConversation === undefined || permit.conversation === expectedConversation) &&
+      (permit.conversation === undefined || permit.conversation === state.conversation) &&
       permit.cwd === ctx.cwd
     )
   } catch {

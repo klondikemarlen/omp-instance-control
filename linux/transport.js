@@ -334,6 +334,8 @@ function validateRecord(record, scope) {
     record.pid <= 0 ||
     typeof record.cwd !== "string" ||
     typeof record.sessionId !== "string" ||
+    (record.conversation !== undefined &&
+      (typeof record.conversation !== "string" || !INSTANCE_ID.test(record.conversation))) ||
     !(record.sessionFile === null || typeof record.sessionFile === "string") ||
     typeof record.launcherManaged !== "boolean" ||
     typeof record.state !== "string" ||

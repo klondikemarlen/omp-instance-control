@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -34,6 +35,59 @@ func TestEmergencyRestartHonorsCorrelatedGracefulTeardown(t *testing.T) {
 	fixture.assertReplacement(t, requestID)
 	if _, err := os.Stat(filepath.Join(fixture.root, "teardown-complete")); err != nil {
 		t.Fatalf("responsive child never completed graceful teardown: %v", err)
+	}
+}
+
+func TestEmergencyRestartRejectsAStaleConversationGuard(t *testing.T) {
+	fixture := startEmergencyTestLaunch(t, "guarded-stalled")
+	response := fixture.requestWithGuard(t, fixture.record, fixture.record.SessionID, strings.Repeat("2", 32))
+	if response.OK || response.Error == nil || response.Error.Code != "CONVERSATION_CHANGED" {
+		t.Fatalf("stale conversation generation was not rejected: %+v", response)
+	}
+	fixture.allowExit(t)
+	fixture.assertExit(t, 0)
+	fixture.assertNoReplacement(t)
+}
+
+func TestEmergencyRestartRechecksConversationAfterAcknowledgement(t *testing.T) {
+	fixture := startEmergencyTestLaunch(t, "guarded-stalled")
+	record := fixture.record
+	response := fixture.requestWithGuard(t, record, record.SessionID, record.Conversation)
+	if !response.OK {
+		t.Fatalf("current guarded restart was refused: %v", response.Error)
+	}
+
+	witness := filepath.Join(fixture.launchDir, emergencySessionFilename)
+	var current emergencySession
+	if err := ReadPrivateJSON(witness, &current); err != nil {
+		t.Fatal(err)
+	}
+	// Returning to the very same session is still a new binding.
+	current.Conversation = strings.Repeat("2", 32)
+	record.Conversation = current.Conversation
+	if err := WritePrivateJSON(witness, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePrivateJSON(filepath.Join(fixture.transport.directory, record.InstanceID+".json"), record); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.assertRefusal(t, *response.Data.OperationID, "emergency-context-changed")
+	fixture.allowExit(t)
+	fixture.assertExit(t, 0)
+	fixture.assertNoReplacement(t)
+}
+
+func TestEmergencyRestartPassesTheOriginalGuardToGracefulTeardown(t *testing.T) {
+	fixture := startEmergencyTestLaunch(t, "guarded-graceful")
+	record := fixture.record
+	response := fixture.requestWithGuard(t, record, record.SessionID, record.Conversation)
+	if !response.OK {
+		t.Fatalf("guarded graceful restart was refused: %v", response.Error)
+	}
+	fixture.assertReplacement(t, *response.Data.OperationID)
+	if _, err := os.Stat(filepath.Join(fixture.root, "teardown-complete")); err != nil {
+		t.Fatalf("guarded graceful teardown did not finish: %v", err)
 	}
 }
 
@@ -188,10 +242,16 @@ func startEmergencyTestLaunch(t *testing.T, mode string) emergencyTestLaunch {
 
 func (fixture emergencyTestLaunch) request(t *testing.T, record protocol.Record) protocol.Response {
 	t.Helper()
+	return fixture.requestWithGuard(t, record, "", "")
+}
+
+func (fixture emergencyTestLaunch) requestWithGuard(t *testing.T, record protocol.Record, sessionID, conversation string) protocol.Response {
+	t.Helper()
 	request, err := protocol.CreateRequest(record.InstanceID, "restart-now")
 	if err != nil {
 		t.Fatal(err)
 	}
+	request.ExpectedSessionID, request.Conversation = sessionID, conversation
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	response, err := fixture.transport.Request(ctx, record, request)
@@ -280,10 +340,14 @@ func (fixture emergencyTestLaunch) assertReplacement(t *testing.T, requestID str
 		EmergencySessionID:   previous.SessionID,
 		EmergencySessionFile: *previous.SessionFile,
 		EmergencyCWD:         previous.CWD,
+		ResumeConversation: restartConversation{
+			SessionID: previous.SessionID, SessionFile: *previous.SessionFile, CWD: previous.CWD,
+		},
 	}
 	if replacement.Launch.LastRestart == nil || *replacement.Launch.LastRestart != wantRestart || replacement.PID == previous.PID ||
 		replacement.Launch.EmergencyInstanceID == previous.EmergencyEndpointID || replacement.CWD != previous.CWD ||
-		!containsPair(replacement.Args, "-r", *previous.SessionFile) || contains(replacement.Args, "do not replay") {
+		!containsPair(replacement.Args, "-r", previous.SessionID) || !contains(replacement.Args, "--session-dir="+filepath.Dir(*previous.SessionFile)) ||
+		contains(replacement.Args, "--no-tools") || contains(replacement.Args, "do not replay") {
 		t.Fatalf("unexpected replacement: %+v, want restart %+v", replacement, wantRestart)
 	}
 }
@@ -334,6 +398,9 @@ func TestEmergencyRestartChild(t *testing.T) {
 		SessionFile: os.Getenv("OMPI_TEST_SESSION"),
 		CWD:         os.Getenv("OMPI_TEST_CWD"),
 	}
+	if strings.HasPrefix(mode, "guarded-") {
+		session.Conversation = strings.Repeat("1", 32)
+	}
 	transport, err := NewTransport(launch.Scope)
 	if err != nil {
 		t.Fatal(err)
@@ -346,6 +413,7 @@ func TestEmergencyRestartChild(t *testing.T) {
 		PID:                 session.PID,
 		CWD:                 session.CWD,
 		SessionID:           session.SessionID,
+		Conversation:        session.Conversation,
 		SessionFile:         &session.SessionFile,
 		LauncherManaged:     true,
 		State:               "running",
@@ -385,7 +453,7 @@ func TestEmergencyRestartChild(t *testing.T) {
 	}{Record: record, Scope: launch.Scope, LaunchDir: launchDir}); err != nil {
 		t.Fatal(err)
 	}
-	if mode == "graceful" {
+	if mode == "graceful" || mode == "guarded-graceful" {
 		finishEmergencyTestGrace(t, listener, launchDir, root, session, launch.Scope)
 		return
 	}
@@ -425,6 +493,9 @@ func finishEmergencyTestGrace(t *testing.T, listener *net.UnixListener, launchDi
 	}
 	if request.Action != "restart-now" || request.InstanceID != session.InstanceID || permit.OperationID != request.RequestID || permit.emergencySession != session {
 		t.Fatalf("invalid grace request: %+v", request)
+	}
+	if session.Conversation != "" && (request.ExpectedSessionID != session.SessionID || request.Conversation != session.Conversation) {
+		t.Fatalf("grace request lost its conversation binding: %+v", request)
 	}
 	observer := observeRestart(scope, restartRecord{OperationID: request.RequestID, PreviousInstanceID: session.InstanceID})
 	if err := WritePrivateJSON(filepath.Join(launchDir, restartObservationFilename), observer.id); err != nil {

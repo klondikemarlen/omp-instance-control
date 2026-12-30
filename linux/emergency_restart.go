@@ -28,14 +28,15 @@ const (
 // publishEmergencySession in omp/emergency-restart.js writes one witness per
 // live binding; the launcher endpoint belongs to the whole child boot.
 type emergencySession struct {
-	Version     int    `json:"version"`
-	Token       string `json:"token"`
-	Scope       string `json:"scope"`
-	InstanceID  string `json:"instanceId"`
-	PID         int    `json:"pid"`
-	SessionID   string `json:"sessionId"`
-	SessionFile string `json:"sessionFile"`
-	CWD         string `json:"cwd"`
+	Version      int    `json:"version"`
+	Token        string `json:"token"`
+	Scope        string `json:"scope"`
+	InstanceID   string `json:"instanceId"`
+	PID          int    `json:"pid"`
+	SessionID    string `json:"sessionId"`
+	Conversation string `json:"conversation,omitempty"`
+	SessionFile  string `json:"sessionFile"`
+	CWD          string `json:"cwd"`
 }
 
 type emergencyRecovery struct {
@@ -120,7 +121,7 @@ func (launch emergencyLaunch) verify(transport *Transport, childPID int, instanc
 	}
 	if !record.LauncherManaged || record.InstanceID != instanceID || record.PID != childPID ||
 		record.EmergencyEndpointID != launch.endpointID || record.SessionID != session.SessionID || record.CWD != session.CWD ||
-		record.SessionFile == nil || *record.SessionFile != session.SessionFile {
+		record.Conversation != session.Conversation || record.SessionFile == nil || *record.SessionFile != session.SessionFile {
 		return emergencyRecovery{}, errors.New("discovery record does not match the current emergency session")
 	}
 	running := record.State == "running" && record.OperationID == nil
@@ -277,17 +278,19 @@ func (supervisor *emergencySupervisor) admit(childPID int, incoming emergencyReq
 		incoming.result <- &protocol.Error{Code: "RESTART_CONTEXT_UNVERIFIED", Message: err.Error()}
 		return nil
 	}
-	operation := emergencyOperation{
-		operationID: incoming.request.RequestID,
-		recovery:    recovery,
+	if incoming.request.Conversation != "" &&
+		(incoming.request.ExpectedSessionID != recovery.session.SessionID || incoming.request.Conversation != recovery.session.Conversation) {
+		incoming.result <- &protocol.Error{Code: "CONVERSATION_CHANGED", Message: "The instance no longer has the selected conversation."}
+		return nil
 	}
+	operation := emergencyOperation{request: incoming.request, recovery: recovery}
 	supervisor.operation = &operation
 	incoming.result <- nil
 
 	supervisor.deadline = time.NewTimer(emergencyGrace)
 	if err := WritePrivateJSON(supervisor.gracePath(), emergencyGraceRequest{
 		emergencySession: recovery.session,
-		OperationID:      operation.operationID,
+		OperationID:      operation.request.RequestID,
 	}); err == nil {
 		var ctx context.Context
 		ctx, supervisor.stopGrace = context.WithTimeout(context.Background(), emergencyGrace)
@@ -377,13 +380,7 @@ func offerEmergencyGrace(ctx context.Context, transport *Transport, operation em
 	defer connection.Close()
 	stopCancellation := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer stopCancellation()
-	request := protocol.Request{
-		Version:    protocol.Version,
-		InstanceID: operation.recovery.session.InstanceID,
-		RequestID:  operation.operationID,
-		Action:     "restart-now",
-	}
-	if json.NewEncoder(connection).Encode(request) == nil {
+	if json.NewEncoder(connection).Encode(operation.request) == nil {
 		// Let the host finish the usual acknowledgement before shutdown.
 		// Only an actual matching exit and handoff can authorize recovery.
 		_, _ = readFrame(connection)
@@ -394,7 +391,7 @@ func (launch emergencyLaunch) completedGrace(operation emergencyOperation) bool 
 	handoff, err := readHandoff(filepath.Join(launch.directory, "handoff.json"), launch.token)
 	session := operation.recovery.session
 	return err == nil && handoff.Version == protocol.Version &&
-		handoff.OperationID == operation.operationID && handoff.InstanceID == session.InstanceID &&
+		handoff.OperationID == operation.request.RequestID && handoff.InstanceID == session.InstanceID &&
 		handoff.SessionFile == session.SessionFile && handoff.CWD == session.CWD && handoff.Emergency &&
 		!handoff.RestartWrapper && handoff.NativeTarget == nil && handoff.FreshLaunch == nil
 }
@@ -405,13 +402,13 @@ func (launch emergencyLaunch) gracefulShutdownStarted(operation emergencyOperati
 }
 
 type emergencyOperation struct {
-	operationID string
-	recovery    emergencyRecovery
+	request  protocol.Request
+	recovery emergencyRecovery
 }
 
 func (operation emergencyOperation) observer(scope protocol.Scope) restartObserver {
 	return observeRestart(scope, restartRecord{
-		OperationID:        operation.operationID,
+		OperationID:        operation.request.RequestID,
 		PreviousInstanceID: operation.recovery.session.InstanceID,
 	})
 }
@@ -419,7 +416,7 @@ func (operation emergencyOperation) observer(scope protocol.Scope) restartObserv
 func (operation emergencyOperation) restartRecord() *restartRecord {
 	session := operation.recovery.session
 	return &restartRecord{
-		OperationID:          operation.operationID,
+		OperationID:          operation.request.RequestID,
 		PreviousInstanceID:   session.InstanceID,
 		EmergencySessionID:   session.SessionID,
 		EmergencySessionFile: session.SessionFile,
@@ -447,7 +444,7 @@ func (launch emergencyLaunch) interrupt(process *os.Process, transport *Transpor
 	if err := waitForEmergencyStop(process.Pid, signals); err != nil {
 		return "emergency-stop-failed"
 	}
-	current, err := launch.verify(transport, process.Pid, operation.recovery.session.InstanceID, operation.operationID)
+	current, err := launch.verify(transport, process.Pid, operation.recovery.session.InstanceID, operation.request.RequestID)
 	if err != nil || current != operation.recovery {
 		return "emergency-context-changed"
 	}

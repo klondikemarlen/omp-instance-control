@@ -41,6 +41,7 @@ type launchRecord struct {
 	CanFreshLaunch                    bool                  `json:"canFreshLaunch,omitempty"`
 	SupportsInstalledWrapperSelection bool                  `json:"supportsInstalledWrapperSelection"`
 	SupportsResumeOnlyRestart         bool                  `json:"supportsResumeOnlyRestart"`
+	SupportsResumeOnlyEmergency       bool                  `json:"supportsResumeOnlyEmergency"`
 	Native                            *nativeImage          `json:"native,omitempty"`
 	EmergencyInstanceID               string                `json:"emergencyInstanceId,omitempty"`
 }
@@ -267,6 +268,7 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 			CanFreshLaunch:                    restartArgsErr == nil,
 			SupportsInstalledWrapperSelection: true,
 			SupportsResumeOnlyRestart:         true,
+			SupportsResumeOnlyEmergency:       true,
 			Native:                            nativeMetadata,
 		}
 		if restartArgsErr != nil && restart == nil {
@@ -453,6 +455,14 @@ func launchManaged(args []string, extensionPath, nativeVersion, restoreID string
 				PreviousInstanceID: handoff.InstanceID,
 			}
 			observer = observeRestart(scope, *restart)
+		}
+		if child.emergency != nil {
+			// Only the supervisor's verified witness can select an emergency resume.
+			// This launcher stays alive, so discard the original arguments here.
+			handoff.ResumeSessionID = restart.EmergencySessionID
+			restartArgs = []string{}
+			builtinFlags = []string{}
+			baseEnv = replaceEnvironment(baseEnv, map[string]string{"OMP_PROFILE": scope.Profile})
 		}
 		nextArgs := restartArgs
 		if handoff.ResumeSessionID != "" {

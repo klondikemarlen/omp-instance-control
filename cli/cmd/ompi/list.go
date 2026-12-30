@@ -13,6 +13,8 @@ const listUsage = "ompi control list [--profile NAME] [--json] [--query EXPRESSI
 
 const listHelp = `Usage: ` + listUsage + `
 
+After pairing, list includes all group members, even empty or unreachable ones.
+
 --query evaluates a JMESPath expression against the list's JSON rows and
 prints the result as JSON without requiring --json.
 

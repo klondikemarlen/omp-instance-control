@@ -1,5 +1,3 @@
-import { parseArgs } from "node:util"
-
 import packageJson from "../package.json" with { type: "json" }
 import { getScope } from "../protocol/index.js"
 import { createTransport } from "../linux/transport.js"
@@ -12,372 +10,45 @@ import {
 } from "../cli/client.js"
 import { waitForRestarts } from "../cli/restart-wait.js"
 import { listProfileNames } from "../linux/profiles.js"
-import { listSavedSessions, validateRestoreName } from "../linux/restore.js"
-import { normalizePRResumeURL } from "../linux/pr-resume.js"
+import { listSavedSessions } from "../linux/restore.js"
 import { prepareTakeover } from "./take-over.js"
 import { listRecoveryCheckpoints, listRecoverySlotIds } from "../linux/recovery.js"
 import { recordSlashUsage } from "../linux/usage.js"
+import {
+  hasControlGroup,
+  PAIRING_HELP,
+  readGroupCompletions,
+  runGroupLive,
+  runGroupPairing,
+} from "./group.js"
+import {
+  ACTION_COMPLETIONS,
+  COMMAND,
+  parseOmpiArguments,
+  RESTART_TARGET,
+  RESTORE_OPERATIONS,
+  RETIRED_RESTORE_IMPORT,
+  SEND_ACTIONS,
+} from "./command-arguments.js"
 import { createRestoreCommand, getRestoreScope } from "./recovery-command.js"
 import { resumePullRequest, RESUME_HELP } from "./pr-resume.js"
 import { observationSignal, requestWrapperRestart, selfRestartMessage } from "./restart.js"
 
-const COMMAND = "ompi"
 const PROGRESS_WIDGET = "ompi-restart-progress"
-const ACTION_COMPLETIONS = [
-  "list",
-  "restart",
-  "send",
-  "steer",
-  "cleanup",
-  "restore",
-  "resume",
-  "take-over",
-]
 const ROOT_COMPLETIONS = ["help", "version", ...ACTION_COMPLETIONS]
 const EVERYDAY_ROOT_COMPLETIONS = ROOT_COMPLETIONS.filter(
   (value) => value !== "cleanup" && value !== "take-over"
 )
 const LIST_COMPLETIONS = ["--profile", "--json"]
-const RETIRED_RESTORE_IMPORT = "import-legacy"
-const RESTORE_OPERATIONS = [
-  "list",
-  "history",
-  "checkpoint",
-  "export",
-  "slot",
-  "from",
-  "save",
-  "name",
-]
 const RESTORE_LIST_COMPLETIONS = ["--json", "--from", "--profile"]
 const RESTORE_SAVE_COMPLETIONS = ["--instance", "--profile"]
 const RESTORE_HISTORY_COMPLETIONS = ["--json", "--profile"]
-const RESTART_TARGET = /^(?:all|[a-f0-9]{1,32})$/
+const GROUP_COMPLETION_MAX_AGE = 2_000
 
 const SEND_COMPLETIONS = ["--profile", "--json"]
 
-const SEND_ACTIONS = new Map([
-  ["send", "followUp"],
-  ["steer", "steer"],
-])
-
 function isMainTerminal(ctx) {
   return ctx.agent.kind === "main" && ctx.mode === "tui"
-}
-
-const BOOLEAN_OPTIONS = new Set(["json", "help", "version"])
-const TRUE_VALUES = new Set(["1", "t", "T", "TRUE", "true", "True"])
-const FALSE_VALUES = new Set(["0", "f", "F", "FALSE", "false", "False"])
-
-function normalizeBooleanArguments(args) {
-  const normalizedArgs = []
-  const assignedValues = new Map()
-  let optionsEnabled = true
-  const tokens = args.trim() ? args.trim().split(/\s+/) : []
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]
-    if (optionsEnabled && token === "--") {
-      optionsEnabled = false
-      normalizedArgs.push(token)
-      continue
-    }
-    if (!optionsEnabled) {
-      normalizedArgs.push(token)
-      continue
-    }
-    if (["--instance", "--profile", "--from"].includes(token)) {
-      normalizedArgs.push(token)
-      if (tokens[index + 1] !== undefined && !tokens[index + 1].startsWith("--")) {
-        normalizedArgs.push(tokens[index + 1])
-        index += 1
-      }
-      continue
-    }
-
-    const match = token.match(/^--([a-z-]+)(?:=(.*))?$/)
-    const shortHelp = token.match(/^-h(?:=(.*))?$/)
-    const name = shortHelp ? "help" : match?.[1]
-    if (!name || !BOOLEAN_OPTIONS.has(name)) {
-      normalizedArgs.push(token)
-      continue
-    }
-
-    const assigned = shortHelp ? shortHelp[1] : match[2]
-    let value = true
-    if (assigned !== undefined) {
-      if (TRUE_VALUES.has(assigned)) {
-        value = true
-      } else if (FALSE_VALUES.has(assigned)) {
-        value = false
-      } else {
-        throw new Error(`Invalid boolean value for --${name}: ${assigned}`)
-      }
-    }
-    normalizedArgs.push(name === "help" && shortHelp ? "-h" : `--${name}`)
-    assignedValues.set(name, value)
-  }
-
-  return { args: normalizedArgs, assignedValues }
-}
-
-function parseOmpiArguments(args) {
-  if (/^\s*(?:send|steer)(?:\s|$)/.test(args)) return parseSendArguments(args)
-  if (/^\s*resume(?:\s|$)/.test(args)) {
-    const [, argument, ...extra] = args.trim().split(/\s+/)
-    if (extra.length === 0 && ["--help", "-h"].includes(argument)) {
-      return {
-        action: "help",
-        helpTarget: "resume",
-      }
-    }
-    const target = normalizePRResumeURL(argument)
-    if (!target || extra.length !== 0) {
-      throw new Error(RESUME_HELP[0])
-    }
-    return {
-      action: "resume",
-      target,
-    }
-  }
-
-  const normalized = normalizeBooleanArguments(args)
-  const parsed = parseArgs({
-    args: normalized.args,
-    options: {
-      instance: { type: "string" },
-      from: { type: "string" },
-      profile: { type: "string" },
-      json: { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-      version: { type: "boolean" },
-    },
-    allowPositionals: true,
-    tokens: true,
-  })
-  for (const [name, value] of normalized.assignedValues) {
-    parsed.values[name] = value
-  }
-  const present = new Set(
-    parsed.tokens.filter((token) => token.kind === "option").map((token) => token.name)
-  )
-  const positionals = [...parsed.positionals]
-
-  if (parsed.values.help && parsed.values.version) {
-    throw new Error("Choose either help or version.")
-  }
-  if (positionals.length === 0) {
-    if (parsed.values.help) return { action: "help", values: parsed.values, present }
-    if (parsed.values.version) return { action: "version", values: parsed.values, present }
-    if (present.size === 0) return { action: "help", values: parsed.values, present }
-    throw new Error(`Usage: /${COMMAND} COMMAND; use /${COMMAND} help.`)
-  }
-
-  const positionTokens = parsed.tokens.filter((token) => token.kind === "positional")
-  const rootToken = positionTokens[0]
-  if (positionals[0] === "help") {
-    if (
-      positionals.length > 2 ||
-      [...present].some((name) => !["help", "version"].includes(name)) ||
-      (positionals.length === 2 && !ACTION_COMPLETIONS.includes(positionals[1]))
-    ) {
-      throw new Error(`Usage: /ompi help [${ACTION_COMPLETIONS.join("|")}]`)
-    }
-    return {
-      action: "help",
-      helpTarget: positionals[1],
-      values: parsed.values,
-      present,
-    }
-  }
-  if (positionals[0] === "version") {
-    if (positionals.length !== 1 || present.size !== 0) {
-      throw new Error("Usage: /ompi version")
-    }
-    return { action: "version", values: parsed.values, present }
-  }
-
-  if (positionals[0] === "restore") {
-    if (
-      parsed.tokens.some(
-        (token) =>
-          token.kind === "option" &&
-          token.index < rootToken.index &&
-          token.name !== "help" &&
-          token.name !== "version"
-      )
-    ) {
-      throw new Error("Usage: /ompi restore [NAME|COMMAND] [options]")
-    }
-    if (parsed.values.help) {
-      return { action: "help", helpTarget: "restore", values: parsed.values, present }
-    }
-    if (parsed.values.version) {
-      return { action: "version", values: parsed.values, present }
-    }
-
-    const [word, ...arguments_] = positionals.slice(1)
-    if (word === RETIRED_RESTORE_IMPORT) {
-      throw new Error(
-        "Legacy import has been removed. Use restore history, list, or export for existing checkpoints."
-      )
-    }
-
-    const operation = RESTORE_OPERATIONS.includes(word) ? word : word ? "named" : "menu"
-    const allowed = new Set(["profile", "help", "version"])
-    if (operation === "save") allowed.add("instance")
-    if (["list", "history"].includes(operation)) allowed.add("json")
-    if (["list", "export"].includes(operation)) allowed.add("from")
-    if ([...present].some((option) => !allowed.has(option))) {
-      throw new Error(`Invalid options for /ompi restore ${word ?? ""}.`)
-    }
-    if (present.has("from") && !/^[a-f0-9]{32}$/.test(parsed.values.from ?? "")) {
-      throw new Error("--from requires a full 32-character checkpoint ID.")
-    }
-    const requiresArgument = ["save", "name", "slot", "from"].includes(operation)
-    const maximumArguments = requiresArgument ? 1 : 0
-    if (arguments_.length > maximumArguments || (requiresArgument && arguments_.length !== 1)) {
-      throw new Error(`Invalid arguments for /ompi restore ${word ?? ""}.`)
-    }
-    if (["save", "name", "named"].includes(operation)) {
-      const name = operation === "named" ? word : arguments_[0]
-      validateRestoreName(name)
-      if (present.has("instance") && !/^[a-f0-9]{32}$/.test(parsed.values.instance ?? "")) {
-        throw new Error("--instance must be a full 32-character lowercase instance ID.")
-      }
-      return {
-        action: "restore",
-        operation,
-        name,
-        values: parsed.values,
-        present,
-      }
-    }
-    if (operation === "slot" || operation === "from") {
-      if (!/^[a-f0-9]{32}$/.test(arguments_[0])) {
-        throw new Error(`${operation} requires a full 32-character lowercase ID.`)
-      }
-      parsed.values[operation] = arguments_[0]
-    }
-    return {
-      action: "restore",
-      operation: operation === "menu" ? "menu" : `recovery-${operation}`,
-      values: parsed.values,
-      present,
-    }
-  }
-  if (positionals[0] === "take-over") {
-    if (
-      positionals.length !== 1 ||
-      [...present].some((name) => !["help", "version"].includes(name))
-    ) {
-      throw new Error("Usage: /ompi take-over")
-    }
-    if (parsed.values.help) {
-      return { action: "help", helpTarget: "take-over", values: parsed.values, present }
-    }
-    if (parsed.values.version) {
-      return { action: "version", values: parsed.values, present }
-    }
-    return { action: "take-over", values: parsed.values, present }
-  }
-
-  if (positionals[0] === "restart") {
-    const [, first, second] = positionals
-    const target = first === "now" ? undefined : first
-    const isEmergency = first === "now" || second === "now"
-    if (
-      positionals.length > 3 ||
-      (second !== undefined && (first === "now" || second !== "now")) ||
-      [...present].some((option) => !["profile", "json", "help", "version"].includes(option))
-    ) {
-      throw new Error("Usage: /ompi restart [ID|all] [now] [--profile NAME] [--json]")
-    }
-    if (parsed.values.help) {
-      return { action: "help", helpTarget: "restart", values: parsed.values, present }
-    }
-    if (parsed.values.version) {
-      return { action: "version", values: parsed.values, present }
-    }
-    if (!target) {
-      if (["profile", "json"].some((option) => present.has(option))) {
-        throw new Error("Peer restart options require an ID or all target.")
-      }
-      return {
-        action: "restart-wrapper",
-        isEmergency,
-        values: parsed.values,
-      }
-    }
-    if (!RESTART_TARGET.test(target)) {
-      throw new Error(
-        "Restart target must be 'all' or a 1-32 character lowercase hexadecimal instance ID prefix."
-      )
-    }
-    return {
-      action: "restart",
-      target,
-      isEmergency,
-      values: parsed.values,
-    }
-  }
-
-  const action = positionals[0]
-  if (!["list", "cleanup"].includes(action) || positionals.length !== 1) {
-    throw new Error(`Usage: /${COMMAND} COMMAND; use /${COMMAND} help.`)
-  }
-  if (
-    parsed.tokens.some(
-      (token) =>
-        token.kind === "option" &&
-        token.index < rootToken.index &&
-        token.name !== "help" &&
-        token.name !== "version"
-    )
-  ) {
-    throw new Error(`Usage: /${COMMAND} list|cleanup [options]`)
-  }
-  if ([...present].some((name) => !["profile", "json", "help", "version"].includes(name))) {
-    throw new Error(`Usage: /ompi ${action} [--profile NAME] [--json]`)
-  }
-  if (parsed.values.help) {
-    return { action: "help", helpTarget: action, values: parsed.values, present }
-  }
-  if (parsed.values.version) {
-    return { action: "version", values: parsed.values, present }
-  }
-  return { action, values: parsed.values, present }
-}
-
-function parseSendArguments(args) {
-  const tokens = args.matchAll(/\S+/g)
-  const verb = tokens.next().value?.[0]
-  const values = { profile: undefined, json: false, delivery: SEND_ACTIONS.get(verb) }
-  for (const token of tokens) {
-    const word = token[0]
-    if (word === "--json") {
-      values.json = true
-    } else if (word === "--profile") {
-      const profile = tokens.next().value?.[0]
-      if (!profile || profile.startsWith("-")) throw new Error("--profile requires a value.")
-      values.profile = profile
-    } else if (word.startsWith("--profile=")) {
-      values.profile = word.slice("--profile=".length)
-    } else if (word.startsWith("-")) {
-      throw new Error(`Invalid options for /ompi ${verb}; use /ompi help ${verb}.`)
-    } else {
-      const message = args.slice(token.index + word.length + 1)
-      if (!/^[a-f0-9]{1,32}$/.test(word) || !message.trim()) {
-        const verbName = verb === "send" ? "Send" : "Steer"
-        throw new Error(`${verbName} requires one ID prefix followed by a nonempty message.`)
-      }
-      if (Buffer.byteLength(message, "utf8") > 16 * 1024) {
-        throw new Error("Message exceeds 16 KiB.")
-      }
-      return { action: "send", target: word, message, values }
-    }
-  }
-  throw new Error(`Usage: /ompi ${verb} [--profile NAME] [--json] ID MESSAGE`)
 }
 
 function normalizeProfile(profile) {
@@ -408,13 +79,10 @@ function selectedProfile(tokens) {
   return normalizeProfile(profile)
 }
 
-function scopeInstanceIds(completionIds, cwd, tokens) {
-  try {
-    const scope = getScope({ cwd, profile: selectedProfile(tokens) })
-    return completionIds.get(scope.id) ?? new Set()
-  } catch {
-    return new Set()
-  }
+function controlScope(cwd, profile, managedScope) {
+  if (managedScope && (!profile || profile === managedScope.profile)) return managedScope
+
+  return getScope({ cwd, profile })
 }
 
 function scopeRestoreInstanceIds(completionIds, tokens, defaultScope) {
@@ -562,16 +230,16 @@ function getArgumentCompletions(
   completionIds,
   completionNames,
   profileNames,
-  cwd,
   defaultScope,
-  recoveryIds
+  recoveryIds,
+  { liveTargets, groupCompletions }
 ) {
   const trailingSpace = /\s$/.test(argumentText)
   const tokens = argumentText.trim() ? argumentText.trim().split(/\s+/) : []
   const tokenPrefix = trailingSpace ? "" : (tokens.pop() ?? "")
   const completedTokens = trailingSpace ? tokens : [...tokens]
   if (SEND_ACTIONS.has(completedTokens[0])) {
-    return getSendCompletions(completedTokens, tokenPrefix, completionIds, profileNames, cwd)
+    return getSendCompletions(completedTokens, tokenPrefix, liveTargets, profileNames)
   }
   const context = completionContext(completedTokens.slice(1))
   if (context.ended || context.options.has("help") || context.options.has("version")) return []
@@ -599,7 +267,8 @@ function getArgumentCompletions(
     }
     return []
   }
-  if (!["restore", "restart", "list", "cleanup"].includes(command)) return []
+  const isPairing = Object.hasOwn(PAIRING_HELP, command)
+  if (!isPairing && !["restore", "restart", "list", "cleanup"].includes(command)) return []
   if (command === "restore" && context.positionals[0] === RETIRED_RESTORE_IMPORT) return []
 
   if (context.pendingValue === "profile" || tokenPrefix.startsWith("--profile=")) {
@@ -623,6 +292,28 @@ function getArgumentCompletions(
   }
   if (context.pendingValue) return []
 
+  if (isPairing) {
+    if ([...context.options].some((option) => option !== "profile")) return []
+
+    if (tokenPrefix.startsWith("-")) {
+      const candidates = context.options.has("profile") ? ["--help"] : ["--profile", "--help"]
+      return completionValues(
+        candidates.map((value) => completionItem(value)),
+        completedTokens,
+        tokenPrefix
+      )
+    }
+    if (context.positionals.length !== 0 || !["join", "revoke"].includes(command)) return []
+
+    const suggestions = groupCompletions(completedTokens)
+    const words = command === "join" ? suggestions?.pending : suggestions?.members
+    return completionValues(
+      (words ?? []).map((word) => completionItem(word)),
+      completedTokens,
+      tokenPrefix
+    )
+  }
+
   if (command === "restart") {
     const [target, modifier] = context.positionals
     if (
@@ -636,7 +327,7 @@ function getArgumentCompletions(
     if (!tokenPrefix.startsWith("-")) {
       let candidates = []
       if (target === undefined) {
-        const ids = scopeInstanceIds(completionIds, cwd, completedTokens)
+        const ids = liveTargets(completedTokens)
         candidates = ["all", ...ids]
         if (context.options.size === 0) candidates.unshift("now")
       } else if (target !== "now" && modifier === undefined) {
@@ -663,7 +354,7 @@ function getArgumentCompletions(
   )
 }
 
-function getSendCompletions(completedTokens, tokenPrefix, completionIds, profileNames, cwd) {
+function getSendCompletions(completedTokens, tokenPrefix, liveTargets, profileNames) {
   const options = new Set()
   let pendingProfile = false
   for (const token of completedTokens.slice(1)) {
@@ -690,7 +381,7 @@ function getSendCompletions(completedTokens, tokenPrefix, completionIds, profile
   }
   const candidates = tokenPrefix.startsWith("-")
     ? SEND_COMPLETIONS.filter((option) => !options.has(option))
-    : [...scopeInstanceIds(completionIds, cwd, completedTokens)]
+    : [...liveTargets(completedTokens)]
   return completionValues(
     candidates.map((value) => completionItem(value)),
     completedTokens,
@@ -731,11 +422,30 @@ function notifyRows(ctx, rows, json, format = formatRows) {
   }
 
   const lines = [outcomeSummary(rows), format(rows)]
-  if (rows.some((row) => row.status === "unreachable")) {
+  if (format !== formatGroupRows && rows.some((row) => row.status === "unreachable")) {
     lines.push("Unreachable registrations may be stale. Run /ompi cleanup for safe cleanup.")
   }
 
   ctx.ui.notify(lines.filter(Boolean).join("\n"), hasFailure ? "warning" : "info")
+}
+
+function formatGroupRows(rows) {
+  return rows
+    .map((row) => {
+      const member = row.member ? safeTerminalText(row.member) : ""
+      const instanceId = row.instanceId ?? row.record?.instanceId
+      let detail
+      if (!instanceId) {
+        const status = row.status === "empty" ? "online (no participating sessions)" : row.status
+        detail = [status, row.error].filter(Boolean).map(safeTerminalText).join("  ")
+      } else if (row.status === "submitted" && row.data) {
+        detail = `${safeTerminalText(instanceId)} submitted ${safeTerminalText(row.data.messageId)} ${safeTerminalText(row.data.delivery)}`
+      } else {
+        detail = formatRows([row])
+      }
+      return [member, detail, row.batch && safeTerminalText(row.batch)].filter(Boolean).join("  ")
+    })
+    .join("\n")
 }
 
 function safeTerminalText(value) {
@@ -824,10 +534,73 @@ export function registerOmpiCommand(
 ) {
   const keybindings = pi.pi.KeybindingsManager.inMemory({ "app.clear": "ctrl+c" })
   const completionIds = new Map()
+  const groupSuggestions = new Map()
   const completionNames = new Map()
   const recoveryIds = new Map()
   let completionCwd
   let profileNames = ["default"]
+
+  function refreshGroupCompletions(scope, cwd, { force = false } = {}) {
+    if (!hasControlGroup(scope)) {
+      groupSuggestions.delete(scope.id)
+      return
+    }
+
+    let cache = groupSuggestions.get(scope.id)
+    if (!cache) {
+      cache = { checkedAt: 0 }
+      groupSuggestions.set(scope.id, cache)
+    }
+    if (cache.inProgress) {
+      return force
+        ? cache.inProgress.then(() => refreshGroupCompletions(scope, cwd, { force }))
+        : cache.inProgress
+    }
+    if (!force && Date.now() - cache.checkedAt < GROUP_COMPLETION_MAX_AGE) return
+
+    cache.inProgress = readGroupCompletions(scope, cwd, getRuntime()?.launch)
+      .then(
+        (values) => {
+          cache.values = values
+        },
+        () => {
+          cache.values = undefined
+        }
+      )
+      .finally(() => {
+        cache.checkedAt = Date.now()
+        cache.inProgress = undefined
+      })
+    return cache.inProgress
+  }
+
+  function completionScope(tokens) {
+    return controlScope(completionCwd, selectedProfile(tokens), getRuntime()?.launch.scope)
+  }
+
+  function groupCompletions(tokens) {
+    if (!completionCwd) return undefined
+
+    try {
+      const scope = completionScope(tokens)
+      refreshGroupCompletions(scope, completionCwd)
+      return groupSuggestions.get(scope.id)?.values
+    } catch {
+      return undefined
+    }
+  }
+
+  function liveTargets(tokens) {
+    try {
+      const scope = completionScope(tokens)
+      const group = groupCompletions(tokens)
+      if (group?.linked) return group.targets
+
+      return completionIds.get(scope.id) ?? []
+    } catch {
+      return []
+    }
+  }
 
   async function refreshProfileNames(scope) {
     try {
@@ -866,10 +639,8 @@ export function registerOmpiCommand(
     let scope
     let restoreScope
     try {
-      scope = getScope({
-        cwd: ctx.cwd,
-        profile: normalizeProfile(profile),
-      })
+      const managedScope = getRuntime()?.launch.scope
+      scope = controlScope(ctx.cwd, normalizeProfile(profile), managedScope)
       restoreScope = getRestoreScope(profile, getRuntime()?.launch.scope)
       const profiles = await refreshProfileNames(scope)
       const scopes = new Map([
@@ -877,10 +648,7 @@ export function registerOmpiCommand(
         [restoreScope.id, restoreScope],
       ])
       for (const profile of profiles) {
-        const selectedScope = getScope({
-          cwd: ctx.cwd,
-          profile,
-        })
+        const selectedScope = controlScope(ctx.cwd, profile, managedScope)
         scopes.set(selectedScope.id, selectedScope)
       }
       const refreshDiscovery = [...scopes.values()].map(async (selectedScope) => {
@@ -892,7 +660,11 @@ export function registerOmpiCommand(
           completionIds.delete(selectedScope.id)
         }
       })
-      await Promise.all([...refreshDiscovery, refreshSavedNameCompletions(profiles)])
+      await Promise.all([
+        ...refreshDiscovery,
+        refreshGroupCompletions(scope, ctx.cwd),
+        refreshSavedNameCompletions(profiles),
+      ])
     } catch {
       if (scope) {
         completionIds.set(scope.id, new Set())
@@ -907,16 +679,16 @@ export function registerOmpiCommand(
 
   pi.registerCommand(COMMAND, {
     description:
-      "Control OMP terminals, resume PR conversations, recover sessions, or prepare takeover",
+      "Control and pair OMP terminals, resume PR conversations, recover sessions, or prepare takeover",
     getArgumentCompletions(argumentText) {
       return getArgumentCompletions(
         argumentText,
         completionIds,
         completionNames,
         profileNames,
-        completionCwd,
         getRuntime()?.launch.scope,
-        recoveryIds
+        recoveryIds,
+        { liveTargets, groupCompletions }
       )
     },
     async handler(args, ctx) {
@@ -933,7 +705,11 @@ export function registerOmpiCommand(
           const help = {
             root: [
               "Usage: /ompi COMMAND",
-              "list                 Show participating terminals",
+              "list                 Show private-group members and participating terminals",
+              "identity             Show this profile's identity or save a connection card",
+              "join WORDS|PATH      Request or approve a private-group connection",
+              "leave                Withdraw this profile from its private group",
+              "revoke WORDS         Withdraw another member as group administrator",
               "restart [ID|all] [now]  Restart this terminal, one peer, or all in scope",
               "send ID MESSAGE      Queue a follow-up message for a peer",
               "steer ID MESSAGE     Redirect a peer's active work with a message",
@@ -944,6 +720,7 @@ export function registerOmpiCommand(
               "help [COMMAND]       Show usage and advanced options",
               "version              Show the controller version",
             ],
+            ...PAIRING_HELP,
             list: ["Usage: /ompi list [--profile NAME] [--json]"],
             send: [
               "Usage: /ompi send [--profile NAME] [--json] ID MESSAGE",
@@ -996,7 +773,9 @@ export function registerOmpiCommand(
         }
 
         let feature = action
-        if (action === "restore") {
+        if (action === "pair") {
+          feature = operation
+        } else if (action === "restore") {
           if (operation === "named" || operation === "menu") {
             feature = "restore.select"
           } else {
@@ -1054,7 +833,53 @@ export function registerOmpiCommand(
           return
         }
 
-        const scope = getScope({ cwd: ctx.cwd, profile: normalizeProfile(values.profile) })
+        const runtime = getRuntime()
+        const launch = runtime?.launch
+        const scope = controlScope(ctx.cwd, normalizeProfile(values.profile), launch?.scope)
+        if (action === "pair") {
+          await runGroupPairing(ctx, operation, target, scope, launch)
+          await refreshGroupCompletions(scope, ctx.cwd, { force: true })
+          return
+        }
+
+        if (action !== "cleanup" && hasControlGroup(scope)) {
+          let verb = action
+          let operands = []
+          let onInterrupt
+          if (action === "send") {
+            verb = values.delivery === "steer" ? "steer" : "send"
+            operands = [target, message]
+          } else if (action === "restart") {
+            operands = isEmergency ? [target, "now"] : [target]
+            onInterrupt = (interrupt) =>
+              ctx.ui.onTerminalInput((data) => {
+                if (!keybindings.matches(data, "app.clear")) return undefined
+                interrupt()
+                return { consume: true }
+              })
+            ctx.ui.notify(
+              "Requesting group restart. Ctrl-C stops observation, not accepted restarts.",
+              "info"
+            )
+          }
+
+          const { rows, diagnostics } = await runGroupLive(verb, operands, {
+            scope,
+            cwd: ctx.cwd,
+            launch,
+            onInterrupt,
+          })
+          if (rows) notifyRows(ctx, rows, values.json === true, formatGroupRows)
+          if (diagnostics) ctx.ui.notify(diagnostics, "warning")
+          if (
+            action === "list" ||
+            rows?.some((row) => row.status === "restarted" || row.status === "exited")
+          ) {
+            await refreshGroupCompletions(scope, ctx.cwd, { force: true })
+          }
+          return
+        }
+
         const transport = await createTransport(scope)
         if (action === "cleanup") {
           const results = await transport.cleanupRecords()
@@ -1097,8 +922,7 @@ export function registerOmpiCommand(
           return
         }
 
-        const runtime = getRuntime()
-        const ownInstanceId = runtime?.launch.scope.id === scope.id ? runtime.instanceId : null
+        const ownInstanceId = launch?.scope.id === scope.id ? runtime.instanceId : null
         const rows = await restartInstances(transport, {
           all: target === "all",
           instanceId: target === "all" ? undefined : target,

@@ -270,30 +270,46 @@ func (transport *Transport) ReadRecords() ([]protocol.Record, error) {
 		if !validInstanceID(instanceID) {
 			return nil, fmt.Errorf("Invalid instance record filename: %s", name)
 		}
-		var raw json.RawMessage
-		file := filepath.Join(transport.directory, name)
-		if err := ReadPrivateJSON(file, &raw); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
+		record, err := transport.readRecord(instanceID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return nil, err
-		}
-		if err := validateRecordShape(raw); err != nil {
-			return nil, err
-		}
-		var record protocol.Record
-		if err := json.Unmarshal(raw, &record); err != nil {
-			return nil, fmt.Errorf("Invalid instance record: %w", err)
-		}
-		if err := protocol.ValidateRecord(record, transport.scope); err != nil {
-			return nil, err
-		}
-		if record.InstanceID != instanceID {
-			return nil, fmt.Errorf("Instance record filename does not match identity: %s", name)
 		}
 		records = append(records, record)
 	}
 	return records, nil
+}
+
+// ReadRecord rechecks exactly one scoped launch without rescanning discovery.
+func (transport *Transport) ReadRecord(instanceID string) (protocol.Record, error) {
+	if err := protocol.ValidateInstanceID(instanceID); err != nil {
+		return protocol.Record{}, err
+	}
+	return transport.readRecord(instanceID)
+}
+
+func (transport *Transport) readRecord(instanceID string) (protocol.Record, error) {
+	var raw json.RawMessage
+	name := instanceID + ".json"
+	if err := ReadPrivateJSON(filepath.Join(transport.directory, name), &raw); err != nil {
+		return protocol.Record{}, err
+	}
+	if err := validateRecordShape(raw); err != nil {
+		return protocol.Record{}, err
+	}
+	var record protocol.Record
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return protocol.Record{}, fmt.Errorf("Invalid instance record: %w", err)
+	}
+	if err := protocol.ValidateRecord(record, transport.scope); err != nil {
+		return protocol.Record{}, err
+	}
+	if record.InstanceID != instanceID {
+		return protocol.Record{}, fmt.Errorf("Instance record filename does not match identity: %s", name)
+	}
+	return record, nil
 }
 
 func validateRecordShape(encoded []byte) error {
@@ -311,6 +327,9 @@ func validateRecordShape(encoded []byte) error {
 		!isNullableString(fields["sessionFile"]) || !isJSONBool(fields["launcherManaged"]) || !isJSONString(fields["state"]) ||
 		!isNullableString(fields["operationId"]) || !isNullableObject(fields["lastRestart"]) {
 		return errors.New("Invalid instance record fields")
+	}
+	if conversation, present := fields["conversation"]; present && !isJSONString(conversation) {
+		return errors.New("Invalid instance record conversation token")
 	}
 	if isNullableObject(fields["lastRestart"]) && !bytes.Equal(bytes.TrimSpace(fields["lastRestart"]), []byte("null")) {
 		var restart protocol.Restart

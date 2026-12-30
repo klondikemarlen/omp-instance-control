@@ -10,6 +10,8 @@ export { createCommand, createContext, createFixture, createSdk }
 const ENVIRONMENT_KEYS = [
   "HOME",
   "OMPI_USAGE",
+  "OMP_INSTANCE_CONTROL_LAUNCH_DIR",
+  "OMP_INSTANCE_CONTROL_LAUNCH_TOKEN",
   "PATH",
   "PI_CONFIG_DIR",
   "PI_CODING_AGENT_DIR",
@@ -41,6 +43,9 @@ async function createFixture() {
     PI_PROFILE: "",
     XDG_RUNTIME_DIR: runtimeRoot,
   })
+  delete process.env.OMP_INSTANCE_CONTROL_LAUNCH_DIR
+  delete process.env.OMP_INSTANCE_CONTROL_LAUNCH_TOKEN
+
   const servers = []
 
   return {

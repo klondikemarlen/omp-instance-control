@@ -14,7 +14,8 @@ import { createRestartDirectoryFixture, observationFile } from "./restart-direct
 
 import instanceControl from "../../omp/index.js"
 
-test("inherited launcher data stays untouched in print mode while invalid direct launches are rejected", async (t) => {
+test("when launcher identity is invalid, only nested print mode ignores the inherited launch", async (t) => {
+  // Arrange
   const launchDirectory = await mkdtemp(path.join(tmpdir(), "ic-inherited-launch-"))
   t.after(() => rm(launchDirectory, { recursive: true, force: true }))
 
@@ -55,39 +56,54 @@ test("inherited launcher data stays untouched in print mode while invalid direct
     pid: process.pid,
   })
 
-  await t.test("nested print advisor leaves the parent launch untouched", async () => {
-    const handlers = new Map()
-    const extension = createExtensionApi(createEventBus(), handlers)
-    const ctx = {
-      agent: { kind: "main" },
-      mode: "print",
+  // Act and Assert
+  await t.test(
+    "when a print advisor inherits the launch, it leaves the parent untouched",
+    async () => {
+      // Arrange
+      const handlers = new Map()
+      const extension = createExtensionApi(createEventBus(), handlers)
+      const ctx = {
+        agent: { kind: "main" },
+        mode: "print",
+      }
+
+      // Act
+      await instanceControl(extension.api)
+      await handlers.get("session_start")({}, ctx)
+      await handlers.get("session_shutdown")?.({}, ctx)
+
+      // Assert
+      assert.deepEqual(JSON.parse(await readFile(handoffPath, "utf8")), handoff)
+      assert.deepEqual((await readdir(launchDirectory)).sort(), ["handoff.json", "launch.json"])
     }
+  )
 
-    await instanceControl(extension.api)
-    await handlers.get("session_start")({}, ctx)
-    await handlers.get("session_shutdown")?.({}, ctx)
+  await t.test(
+    "when the main terminal has the wrong parent, startup rejects its identity",
+    async () => {
+      // Arrange
+      const handlers = new Map()
+      const extension = createExtensionApi(createEventBus(), handlers)
+      const ctx = {
+        agent: { kind: "main" },
+        mode: "tui",
+      }
 
-    assert.deepEqual(JSON.parse(await readFile(handoffPath, "utf8")), handoff)
-    assert.deepEqual((await readdir(launchDirectory)).sort(), ["handoff.json", "launch.json"])
-  })
+      await instanceControl(extension.api)
 
-  await t.test("main terminal with the same parent mismatch reports invalid identity", async () => {
-    const handlers = new Map()
-    const extension = createExtensionApi(createEventBus(), handlers)
-    const ctx = {
-      agent: { kind: "main" },
-      mode: "tui",
+      // Act and Assert
+      await assert.rejects(async () => handlers.get("session_start")({}, ctx), invalidIdentity)
+      assert.deepEqual(JSON.parse(await readFile(handoffPath, "utf8")), handoff)
+      assert.deepEqual((await readdir(launchDirectory)).sort(), ["handoff.json", "launch.json"])
     }
+  )
 
-    await instanceControl(extension.api)
-
-    await assert.rejects(async () => handlers.get("session_start")({}, ctx), invalidIdentity)
-    assert.deepEqual(JSON.parse(await readFile(handoffPath, "utf8")), handoff)
-    assert.deepEqual((await readdir(launchDirectory)).sort(), ["handoff.json", "launch.json"])
-  })
-
-  await t.test("invalid protocol version and token still reject at adapter load", async () => {
+  await t.test("when the protocol version or token is wrong, adapter loading fails", async () => {
+    // Arrange
     const extension = createExtensionApi(createEventBus(), new Map())
+
+    // Act and Assert
     await writePrivateJson(launchPath, {
       ...launch,
       version: 2,
@@ -914,6 +930,108 @@ test("when restart prerequisites are unavailable, peer send still submits withou
       delivery: "steer",
     })
     assert.deepEqual(calls[0].options, { triggerTurn: true, deliverAs: "steer" })
+    assert.equal(fixture.shutdowns, 0)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("when a branch retains its session ID, stale sends and restarts are rejected", async () => {
+  // Arrange
+  const submissions = []
+  const fixture = await createRestartDirectoryFixture({ sendMessages: submissions })
+  try {
+    const { record, ctx, handlers, transport } = fixture
+    const staleGuard = { expectedSessionId: record.sessionId, conversation: record.conversation }
+    const message = createMessageRequest(record.instanceId, "Peer context", "followUp")
+
+    // Act
+    await handlers.get("session_branch")({}, ctx)
+    const response = await transport.request(record, createRequest(record.instanceId, "status"))
+    const next = response.data
+
+    // Assert
+    assert.equal(next.sessionId, record.sessionId)
+    assert.notEqual(next.conversation, record.conversation)
+    for (const request of [message, createRequest(record.instanceId, "restart")]) {
+      const result = await transport.request(record, { ...request, ...staleGuard })
+      assert.equal(result.ok, false)
+      assert.equal(result.error.code, "CONVERSATION_CHANGED")
+    }
+    const wrongSession = await transport.request(record, {
+      ...message,
+      expectedSessionId: "another-session",
+      conversation: next.conversation,
+    })
+    assert.equal(wrongSession.ok, false)
+    assert.equal(wrongSession.error.code, "CONVERSATION_CHANGED")
+    assert.deepEqual(submissions, [])
+    assert.equal(fixture.shutdowns, 0)
+
+    const current = await transport.request(record, {
+      ...message,
+      expectedSessionId: next.sessionId,
+      conversation: next.conversation,
+    })
+    assert.equal(current.data.state, "submitted")
+    assert.equal(submissions.length, 1)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("when a guarded restart is pending, a second request cannot claim it", async () => {
+  // Arrange
+  const fixture = await createRestartDirectoryFixture()
+  try {
+    const { record, transport } = fixture
+    await rm(fixture.sessionFile)
+    const guard = { expectedSessionId: record.sessionId, conversation: record.conversation }
+    const initial = await transport.request(record, {
+      ...createRequest(record.instanceId, "restart", "first"),
+      ...guard,
+    })
+
+    // Act
+    const competing = await transport.request(record, {
+      ...createRequest(record.instanceId, "restart", "second"),
+      ...guard,
+    })
+
+    // Assert
+    assert.equal(initial.data.operationId, "first")
+    assert.equal(competing.ok, false)
+    assert.equal(competing.error.code, "RESTART_ALREADY_PENDING")
+    assert.equal(fixture.shutdowns, 0)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("when the session switches, an acknowledged guarded restart no longer applies", async () => {
+  // Arrange
+  const fixture = await createRestartDirectoryFixture()
+  try {
+    const { record, ctx, handlers, transport } = fixture
+    await rm(fixture.sessionFile)
+    const initial = await transport.request(record, {
+      ...createRequest(record.instanceId, "restart", "before-switch"),
+      expectedSessionId: record.sessionId,
+      conversation: record.conversation,
+    })
+    assert.equal(initial.data.state, "accepted")
+
+    // Act
+    // The conversation can switch back to the same persisted identity before it settles.
+    await handlers.get("session_switch")({}, ctx)
+    await writeFile(fixture.sessionFile, '{"type":"session","id":"cwd-session"}\n', { mode: 0o600 })
+    await handlers.get("agent_end")({}, ctx)
+
+    const status = await transport.request(record, createRequest(record.instanceId, "status"))
+
+    // Assert
+    assert.equal(status.data.state, "running")
+    assert.equal(status.data.refusedRestartOperationId, initial.data.operationId)
     assert.equal(fixture.shutdowns, 0)
   } finally {
     await fixture.close()

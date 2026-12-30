@@ -190,6 +190,10 @@ test("when completing the root command, only the empty prefix omits cleanup and 
     "steer",
     "restore",
     "resume",
+    "identity",
+    "join",
+    "leave",
+    "revoke",
   ])
   assert.deepEqual(cleanupCommands, ["cleanup"])
   assert.deepEqual(takeoverCommands, ["take-over"])
@@ -214,6 +218,10 @@ test("when asking for help, cleanup and take-over remain in completion and usage
     "help restore",
     "help resume",
     "help take-over",
+    "help identity",
+    "help join",
+    "help leave",
+    "help revoke",
   ])
   assert.match(notifications[0].message, /^cleanup\s+Remove safely confirmed stale registrations/m)
   assert.match(notifications[0].message, /^take-over\s+Prepare a plain-OMP session/m)

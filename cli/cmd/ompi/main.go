@@ -13,6 +13,7 @@ import (
 	"github.com/jmespath/go-jmespath"
 	"github.com/klondikemarlen/omp-instance-control/cli"
 	"github.com/klondikemarlen/omp-instance-control/linux"
+	"github.com/klondikemarlen/omp-instance-control/linux/group"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
@@ -21,6 +22,10 @@ var version = "dev"
 const controlHelp = `Usage:
   ompi control [help [COMMAND] | version]
   ` + listUsage + `
+  ompi control identity [--profile NAME]
+  ompi control join [--profile NAME] WORDS|PATH
+  ompi control leave [--profile NAME]
+  ompi control revoke [--profile NAME] WORDS
   ` + restartUsage + `
   ` + resumeUsage + `
   ompi control send [--profile NAME] [--json] ID MESSAGE
@@ -40,9 +45,8 @@ Send and steer options precede ID; quote MESSAGE as one literal shell argument.
 Send queues a follow-up; steer directs the active turn. A submitted
 acknowledgement means handed to the host API, not processed or completed.
 
-Restart argv replays recognized OMP options but not startup prompts. Unknown
-long options followed by a value-like token disable controlled restart unless
-written with an explicit --option=value form.
+After pairing, live controls including restart all span the private group.
+Use 'ompi control help join' for the card exchange and trust boundary.
 `
 
 func main() {
@@ -76,7 +80,7 @@ func run(args []string) (int, error) {
 		return 1, err
 	}
 	if code == 0 && len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(os.Stdout, "\nInstance control: ompi control list|restart ID|all|cleanup\nMessages: ompi control send|steer ID MESSAGE\nResume: "+resumeUsage+"\nSaved sessions: ompi control restore")
+		fmt.Fprintln(os.Stdout, "\nInstance control: ompi control list|restart ID|all|cleanup\nPrivate group: ompi control identity|join|leave|revoke\nMessages: ompi control send|steer ID MESSAGE\nResume: "+resumeUsage+"\nSaved sessions: ompi control restore")
 	}
 	return code, nil
 }
@@ -103,6 +107,8 @@ func runControl(args []string) (int, error) {
 			return 0, nil
 		}
 		switch args[1] {
+		case "identity", "join", "leave", "revoke":
+			fmt.Print(groupHelp)
 		case "list":
 			fmt.Print(listHelp)
 		case "restart":
@@ -149,6 +155,10 @@ func runControl(args []string) (int, error) {
 	}
 	if args[0] == "usage" {
 		return runUsage(os.Stdout, args[1:])
+	}
+	switch args[0] {
+	case "identity", "join", "leave", "revoke", "_group-serve", "_group-start", "_group-stop", "_group-complete":
+		return runGroupCommand(args)
 	}
 	if args[0] == "_restart-targets" {
 		return completeRestartTargets(args[1:])
@@ -223,6 +233,11 @@ func runControlAction(args []string) (int, error) {
 	flags.SetOutput(os.Stderr)
 	profile := flags.String("profile", "", "OMP profile")
 	jsonOutput := flags.Bool("json", false, "JSON output")
+	// A plugin using group control must not silently invoke an older, local-only helper.
+	var groupAware bool
+	if action != "cleanup" {
+		flags.BoolVar(&groupAware, "group-aware", false, "require the selected profile's control identity")
+	}
 	var listQuery *jmespath.JMESPath
 	if action == "list" {
 		flags.Func("query", "JMESPath expression; output is JSON", func(expression string) error {
@@ -288,6 +303,11 @@ func runControlAction(args []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if groupAware {
+		if _, err := os.Stat(filepath.Join(scope.AgentDir, "ompi-control", scope.ID, "state.json")); err != nil {
+			return 1, errors.New("private control identity unavailable for this profile")
+		}
+	}
 	recordCLIUsage(action, scope, *profile)
 	transport, err := linux.NewTransport(scope)
 	if err != nil {
@@ -299,6 +319,42 @@ func runControlAction(args []string) (int, error) {
 			return 1, err
 		}
 		return printCleanupResults(results, *jsonOutput), nil
+	}
+	live := group.Live{Action: action, Target: instanceID, Text: message}
+	if action == "restart" {
+		live.Target = restartTarget.instanceID
+		if restartTarget.all {
+			live.Target = "all"
+		}
+		live.Now = restartTarget.isEmergency
+		if live.Now {
+			fmt.Fprintln(os.Stderr, "Emergency restart may lose unsaved work.")
+		}
+	}
+	groupResult, handled, err := groupRows(scope, live, *jsonOutput)
+	if err != nil {
+		return 1, err
+	}
+	if handled {
+		switch action {
+		case "list":
+			if listQuery != nil {
+				return printListQuery(os.Stdout, groupResult, listQuery)
+			}
+			if !*jsonOutput {
+				return printGroupList(groupResult), nil
+			}
+		case "send", "steer":
+			if len(groupResult) == 0 {
+				return 1, errors.New("group delivery outcome unknown")
+			}
+			return printSendRow(groupResult[0], *jsonOutput), nil
+		case "restart":
+			if !*jsonOutput {
+				return restartExitCode(groupResult, false), nil
+			}
+		}
+		return printRows(groupResult, true), nil
 	}
 	if action == "list" {
 		rows, err := cli.ListInstances(transport)
