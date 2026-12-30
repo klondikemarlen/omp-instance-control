@@ -1,0 +1,26 @@
+---
+config:
+  theme: neutral
+  sequence:
+    mirrorActors: false
+    actorMargin: 40
+    messageMargin: 32
+    width: 145
+    height: 48
+---
+sequenceDiagram
+    participant C as Controller
+    participant H as Group home
+    participant B as Target bridge
+    participant O as OMP adapter
+    C->>H: send or steer<br/>ID and text
+    Note over H,B: Check membership.<br/>Read all profiles' registrations.<br/>Require one matching launch.
+    H->>B: Selected launch, conversation,<br/>message and one-use ticket
+    B->>H: Redeem ticket for this request
+    H-->>B: Admit at current roster revision
+    Note over B,O: Recheck the launch.<br/>Stop on a session switch.
+    B->>O: Private Unix socket
+    O->>O: Check session<br/>Call pi.sendMessage
+    O-->>B: submitted
+    B-->>H: Correlated reply
+    H-->>C: Message ID and delivery mode

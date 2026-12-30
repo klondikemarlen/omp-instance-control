@@ -1,0 +1,32 @@
+---
+config:
+  theme: neutral
+  htmlLabels: false
+  flowchart:
+    wrappingWidth: 340
+    curve: linear
+    nodeSpacing: 28
+    rankSpacing: 36
+---
+flowchart TB
+    accepted["Adapter · accepted<br/>Return the operation ID"]
+    settle["OMP · graceful shutdown<br/>Settle active and queued work"]
+    capture["Adapter · session shutdown<br/>Recheck conversation and explicit exit"]
+    gate{"Launcher · clean exit<br/>and valid handoff?"}
+    stop["No relaunch<br/>An exit receipt proves exit only"]
+    resume["Launcher · consume handoff once<br/>Run the installed wrapper"]
+    online["Replacement · fresh launch ID<br/>Resume the saved session in place"]
+    check["Group home · check live status<br/>Match previous launch and operation<br/>Verify scope, session and directory"]
+    confirmed["restarted"]
+    accepted --> settle --> capture --> gate
+    gate -->|No| stop
+    gate -->|Yes| resume --> online --> check
+    check -->|All match| confirmed
+    classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
+    classDef decision fill:#203856,stroke:#203856,color:#ffffff
+    classDef success fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
+    classDef stopped fill:#fff1dd,stroke:#b36717,color:#733e12
+    class accepted,settle,capture,resume,online step
+    class gate,check decision
+    class confirmed success
+    class stop stopped
