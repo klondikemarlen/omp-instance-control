@@ -286,6 +286,28 @@ if (args.includes("--group-aware")) {
   assert.match(helper.notifications.at(-1).message, /Install or update the native ompi helper/)
 })
 
+test("when inspecting identity, profile overrides are neither offered nor accepted", async (t) => {
+  // Arrange
+  const { command, ctx, notifications } = await prepareGroupCommand(t)
+
+  // Act
+  const options = command.getArgumentCompletions("identity --")
+  const profiles = command.getArgumentCompletions("identity --profile ")
+  const inline = command.getArgumentCompletions("identity --profile=")
+  await command.handler("identity --profile work", ctx)
+  await command.handler("identity --profile=work", ctx)
+
+  // Assert
+  assert.deepEqual(options, [{ value: "identity --help", label: "--help" }])
+  assert.deepEqual(profiles, [])
+  assert.deepEqual(inline, [])
+  assert.equal(notifications.length, 2)
+  for (const notice of notifications) {
+    assert.equal(notice.level, "error")
+    assert.match(notice.message, /Unknown option.*--profile/)
+  }
+})
+
 test("when the native helper is missing, the plugin explains the requirement", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(t)

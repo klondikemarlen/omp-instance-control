@@ -6,8 +6,8 @@ import { RESUME_HELP } from "./pr-resume.js"
 
 export const PAIRING_HELP = {
   identity: [
-    "Usage: /ompi identity [--profile NAME]",
-    "Show this profile's identity or save a public connection card.",
+    "Usage: /ompi identity",
+    "Show the active profile's fingerprint, public key and private route. Saving a card is optional.",
   ],
   join: [
     "Usage: /ompi join WORDS|PATH [--profile NAME]",
@@ -356,14 +356,10 @@ function parsePairingArguments(args) {
     remaining = remaining.slice(word[0].length).trimStart()
   }
 
-  const { values, positionals } = parseArgs({
-    args: tokens,
-    options: {
-      profile: { type: "string" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: true,
-  })
+  const options = { help: { type: "boolean", short: "h" } }
+  if (operation !== "identity") options.profile = { type: "string" }
+
+  const { values, positionals } = parseArgs({ args: tokens, options, allowPositionals: true })
   if (values.help) return { action: "help", helpTarget: operation }
 
   const needsOperand = operation === "join" || operation === "revoke"

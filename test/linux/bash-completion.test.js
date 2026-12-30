@@ -571,7 +571,20 @@ for (const action of ["identity", "join", "leave", "revoke"]) {
       assert.deepEqual(candidates, [action])
     }
   )
+}
 
+test("when completing identity options, only help is offered", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "identity", "--"]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, ["--help"])
+})
+
+for (const action of ["join", "leave", "revoke"]) {
   test(
     `when completing ${action} options, only profile and help are offered`,
     { skip: !bashAvailable },

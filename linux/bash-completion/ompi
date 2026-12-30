@@ -109,7 +109,8 @@ _ompi_control_completion()
         [[ $action != resume ]] && options+=' --help'
         (( ${#positionals[@]} > 1 )) && return 0
     elif [[ $action == identity || $action == leave ]]; then
-        options='--profile --help'
+        options='--help'
+        [[ $action == leave ]] && options+=' --profile'
         (( ${#positionals[@]} > 0 )) && return 0
     elif [[ $action == restore ]]; then
         options='--profile'

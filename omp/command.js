@@ -257,7 +257,7 @@ function getArgumentCompletions(
       tokenPrefix
     )
   }
-  if (command === "resume") {
+  if (command === "resume" || command === "identity") {
     if (completedTokens.length === 1 && tokenPrefix.startsWith("-")) {
       return completionValues([completionItem("--help")], completedTokens, tokenPrefix)
     }
