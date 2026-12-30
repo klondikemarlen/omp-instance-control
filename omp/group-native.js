@@ -18,7 +18,10 @@ export function nativeInvocation(scope, cwd, launch) {
       },
     },
     args(verb, operands) {
-      if (verb === "identity") return ["control", verb, ...operands]
+      if (verb === "identity") {
+        return ["control", verb, ...operands]
+      }
+
       return ["control", verb, "--profile", scope.profile, ...operands]
     },
   }
