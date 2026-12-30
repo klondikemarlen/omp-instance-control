@@ -368,6 +368,8 @@ git diff --check
 
 `npm run check` runs Go vet, linting, and formatting checks. `npm run lint` checks Go (`govet`, `ineffassign`, `unused`), JavaScript (ESLint recommended rules, zero warnings), the Ruby development wrapper (RuboCop), and Bash (ShellCheck). To reproduce a Verifier check, run `./bin/dev lint` with the language `go`, `js`, `ruby`, or `shell`. These commands report violations without fixing files.
 
+For changed-file Verifier checks, put `pyflakes` on `PATH` (for example, `pipx install pyflakes`) and run `npm ci` for the local ESLint binary. Both check only the selected paths. Go analysis needs the whole package graph; run `./bin/dev lint go` separately when a changed-file review cannot run it.
+
 `make build` produces `dist/ompi` without cgo or runtime dependencies. The installed wrapper resolves its adapter relative to the real executable, not the working directory.
 
 Follow issue-named branches, linked PRs, complete self-review, focused QA, and merge commits. Use the [OBS project dashboard](https://build.opensuse.org/project/show/home:klondikemarlen:omp-instance-control) to manage `home:klondikemarlen:omp-instance-control` and view build results. Publish only to its `omp-instance-control` package, repository `xUbuntu_26.04` (`x86_64`). The Launchpad PPA is retained for existing users, not for new uploads.
