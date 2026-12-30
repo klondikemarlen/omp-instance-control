@@ -7,7 +7,13 @@
       },
       "javascript": {
         "tool": "eslint",
-        "command": ["./bin/dev", "lint", "js"]
+        "command": ["./node_modules/.bin/eslint", "--no-fix", "--max-warnings", "0"],
+        "appendPaths": true
+      },
+      "python": {
+        "tool": "pyflakes",
+        "command": ["pyflakes"],
+        "appendPaths": true
       },
       "ruby": {
         "tool": "rubocop",
