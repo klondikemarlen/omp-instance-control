@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pair trusted OMP profiles across Linux accounts and private networks. Once paired, live controls including `restart all` span the entire group. Use `leave` for your profile or `revoke` for another member.
+
 - Keep the original OMP config directory setting on restart so OMP can restore the saved model from the same configuration.
 
 - Ordinary managed restart uses OMP's native UUID resume, with lookup scoped to the saved transcript directory.

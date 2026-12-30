@@ -48,6 +48,32 @@ omp plugin list
 
 Start a fresh OMP process afterward. This adds peer controls, not an endpoint or automatic self-restart capability to an unwrapped process. To move its saved conversation under the wrapper, use `/ompi take-over` below. Restartable sessions still launch with `ompi`. Installing the plugin alongside the wrapper does not register duplicate commands or endpoints.
 
+## Pair Trusted Profiles
+
+With ompi 6, you can control your own sessions across Linux accounts and machines. Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin.
+
+**Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
+
+```bash
+# A: Export a public card. Transfer the file privately to B.
+ompi control identity > a.ompi
+
+# B: Check A's full key, approve, save the reply and note the separate code.
+ompi control join ./a.ompi
+
+# A: Bring back B's file. Check B's full key, enter the code and confirm.
+ompi control join ./b.ompi
+ompi control list
+```
+
+Only one desktop needs to be visible at a time. Verify keys independently or use a trusted transfer. Keep the code separate from the files. An offer lasts 15 minutes; exporting another replaces it. `join` also accepts the other profile's five hyphenated words. They identify a pending exchange or prompt for a card, never search a network. Quote paths containing spaces; prefix a word-shaped filename with `./`. In managed or ordinary OMP use `/ompi identity`, `/ompi join PATH`, `/ompi leave` and `/ompi revoke WORDS`.
+
+A's profile hosts the group. To join populated groups, start from each group's administrator, check the complete membership on A and return to B to run `ompi control join A-WORDS` and approve the same membership. The new group keeps A's home and administrator. Run `ompi control leave` to withdraw your profile or, as administrator, `ompi control revoke WORDS` to withdraw another member even while it is offline. Neither closes any sessions. Returning requires fresh pairing.
+
+The private service starts on demand and stays up independently of OMP. After reboot, launch ompi or run `ompi control list` on the home and each participating profile. The default is loopback for two accounts on one machine. For different machines, **before first use of identity or join**, set `OMPI_CONTROL_ADDRESS` on each side to its own stable private IP. Allow the displayed TCP ports only across your private network. The cards include those routes, not credentials. Keep the private identity and membership state under the profile's agent directory private; do not copy it to another profile.
+
+After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. If the home is down, use full local launch IDs; ambiguous or incomplete lookups cannot identify remote targets. Cleanup, restore and recovery stay local. See the [pairing and recovery diagrams](_Design/control-group/README.md).
+
 ## Usage
 
 Use `ompi` like `omp`:
@@ -94,13 +120,13 @@ The default list groups peers by working directory. Each row shows a short launc
 
 `data.sendContext` in list JSON reports the online child's loaded Send Context version and routing protocol, not the installed package or OMP version. The adapter emits `null` when health metadata is unavailable; older status payloads remain unchanged. Read-only `/health` queries do not claim focus, send prompts, invoke `/ide`, or restart sessions.
 
-For a stuck plugin, run `ompi control restart ID now` from another terminal. Use `all now` for the current scope or `/ompi restart now` for this managed terminal. Only the trailing word authorizes interruption. Each capable launcher verifies its own child and saved conversation. Older launchers must first be restarted gracefully.
+For a stuck plugin, run `ompi control restart ID now` from another terminal. Use `all now` for the whole group or `/ompi restart now` for this managed terminal. Only the trailing word authorizes interruption. Each capable launcher verifies its own child and saved conversation. Older launchers must first be restarted gracefully.
 
-Emergency restart reloads OMP and its plugins in the same terminal. It keeps the native launcher that verified the target. Use an ordinary restart to upgrade the native launcher itself.
+Emergency restart reloads OMP and its plugins in the same terminal. It keeps the native launcher that verified the target. Like ordinary restart, it resumes by saved session ID in the same directory and profile without replaying startup arguments. Use an ordinary restart to upgrade the native launcher itself.
 
 The emergency replacement receives a separate request to continue from persisted work. Check external side effects before repeating them. Unsent text, paste contents, images and work since the last save may be lost. ompi never submits the draft or reconstructs attachments from labels. Ordinary replacement observation has no deadline; emergency observation reports an unconfirmed replacement after 30 seconds. Ctrl-C stops observation (status 130), not the accepted operation.
 
-Every `ompi control restart ID_OR_PREFIX|all` and `/ompi restart [ID_OR_PREFIX|all]` replaces each selected terminal's native `ompi` wrapper as well as OMP. After OMP settles and exits successfully, the wrapper executes its installed replacement and asks OMP to resume the recorded transcript path in its working directory with the adapter reloaded. The recovery slot and its lock survive native replacement; a fresh control identity identifies the new OMP launch. Bare `/ompi restart` selects only the invoking terminal; explicit IDs and `all` retain their profile/config-root scope.
+Every `ompi control restart ID_OR_PREFIX|all` and `/ompi restart [ID_OR_PREFIX|all]` replaces each selected terminal's native `ompi` wrapper as well as OMP. After OMP settles and exits successfully, the wrapper executes its installed replacement and asks OMP to resume the recorded conversation in its working directory with the adapter reloaded. The recovery slot and its lock survive native replacement; a fresh launch ID identifies the new OMP process. Bare `/ompi restart` selects only the invoking terminal; explicit IDs and `all` use the selected profile's group.
 
 Prompts typed while busy, including `/queue` and `=>` input, belong to OMP's normal follow-up queue. OMP drains that queue before shutdown; ompi neither copies it into a checkpoint nor submits it again after relaunch. A finished turn alone is not proof of settlement: OMP also accounts for admitted submissions and pending async-result delivery. This is a normal settled-restart guarantee, not a claim that arbitrary subprocesses or in-memory work survive crashes.
 
@@ -161,9 +187,9 @@ Restart targets are positional: omit the target inside OMP for the invoking mana
 
 Inside OMP, peer restart waits with animated, themed progress, elapsed time, and Ctrl-C cancellation. If the invoking session accepted restart or its acknowledgement is unknown, the command returns immediately with results for the snapshot: waiting for its own relaunch would prevent shutdown. If it refused, the command still watches accepted peers. The same applies to shell tools running inside a selected session. The former `--no-wait` flag is rejected; it is not an alias for `now`.
 
-Autocomplete leads with useful actions, restart targets, and saved recovery names. Options appear only after typing `-`; metadata flags are not repeated at every action. Consumed or conflicting choices are omitted, and value positions never show an option-name menu. Inside OMP, configured profile names and full online instance IDs complete within the selected configuration root and profile, including `--profile NAME` and `--profile=NAME`. IDs are cached per scope and refreshed at startup, after listing or observed peer relaunch, and on session lifecycle events. List the selected profile first to refresh its IDs. Bash delegates all ordinary OMP completion outside `control` without changing the separate `omp` registration.
+Autocomplete offers actions, launch IDs in the selected profile's group, pending join fingerprints, revocation targets and saved recovery names. List the selected profile to refresh its targets. Bash delegates ordinary OMP completion outside `control` without changing the separate `omp` registration.
 
-`restart all` selects a snapshot in the current profile/config-root scope. Replacement instances do not receive the old request. Select another profile explicitly with control-command `--profile`; use the same `PI_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` as the participating launchers. Named profiles ignore `PI_CODING_AGENT_DIR`, as OMP does.
+`restart all` selects a snapshot of the current group. Replacement instances do not receive the old request. Select another starting profile explicitly with control-command `--profile`; use the same `PI_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` as its participating launchers. Named profiles ignore `PI_CODING_AGENT_DIR`, as OMP does.
 
 Run `ompi control cleanup` (or `/ompi cleanup`) to retire old registrations in the selected scope. It requires both a positively absent recorded PID and a missing/refused endpoint, then rechecks private file contents and socket identity before removal. JSON reports each full `instanceId`, `status` (`removed`, `preserved`, or `failed`), and `reason`; native cleanup exits nonzero on failures while still cleaning independent eligible records. Live or reused PIDs, uncertain owners, reachable endpoints, changed files, and socket-only files without records are preserved. Listing and autocomplete remain read-only. Cleanup sends no shutdown/restart requests, and installation never deletes runtime state.
 
@@ -171,7 +197,7 @@ Default cleanup output summarizes removed, retained, and failed registrations, w
 
 Ordinary managed `restart` and `restart all` on 5.4.3 or newer reopen the exact saved conversation in the current working directory and profile/config root. They do not reconstruct startup arguments or depend on the parsed extension-flag map.
 
-Initial OMP invocation still passes through unchanged. Use `--` before flag-shaped initial messages, and `--custom=value` for custom string-valued extension flags. Paths that reconstruct startup arguments, including `restart … now` and legacy restarts, can refuse if an argument is ambiguous or an extension shadows a built-in used by the launch. See the [parsed-flag compatibility decision](CONCEPTS.md#parsed-extension-flag-compatibility-decision).
+Initial OMP invocation still passes through unchanged. Use `--` before flag-shaped initial messages, and `--custom=value` for custom string-valued extension flags. Legacy restarts that reconstruct startup arguments can refuse if an argument is ambiguous or an extension shadows a built-in used by the launch. See the [parsed-flag compatibility decision](CONCEPTS.md#parsed-extension-flag-compatibility-decision).
 
 ### Measuring Local Feature Use
 
@@ -216,7 +242,7 @@ Inside OMP, use `/ompi send ID message` or `/ompi steer ID message`. Options pre
 
 Received messages show a plain peer-context label and a two-line preview, without a surrounding card. Expand tool output (Ctrl+O by default) to read the complete message. Only the display is shortened: the conversation and model retain the full peer-not-user envelope and literal message. Terminal control bytes are displayed as escapes.
 
-`submitted` acknowledges handoff to OMP's public message API, not durable queueing, processing, a reply, or completion. JSON includes the selected `instanceId`, `data.messageId`, and `data.delivery`. A timeout or lost acknowledgement is unknown: inspect the recipient before explicitly trying again, because an automatic resend could duplicate work. Missing, ambiguous, stale, closing, or older unsupported targets fail without falling back to another terminal. There is no `all` message target. Profile/config-root boundaries remain the same as discovery and require explicit cross-profile selection.
+`submitted` acknowledges handoff to OMP's public message API, not durable queueing, processing, a reply, or completion. JSON includes the selected `instanceId`, `data.messageId`, and `data.delivery`. A timeout or lost acknowledgement is unknown: inspect the recipient before explicitly trying again, because an automatic resend could duplicate work. Missing, ambiguous, stale, closing, or older unsupported targets fail without falling back to another terminal. There is no `all` message target. Only explicitly paired profiles share live controls.
 
 Both the receiver's launcher-loaded adapter and sender need messaging-capable code; already-running terminals retain their old modules. Choose a scoped restart or fresh launch after upgrading. This channel is separate from restart: it neither shuts down terminals nor restores checkpoint prompts. Automatic work routing and delegation policy belong to the calling agent's skills, not ompi.
 
