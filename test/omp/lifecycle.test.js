@@ -404,11 +404,12 @@ test("when the first transcript is missing, restart waits for persistence and re
     await assert.rejects(readFile(path.join(launchDirectory, "handoff.json")), { code: "ENOENT" })
 
     const snapshot = await readRestartObservationSnapshot(scope, request.instanceId)
+    const canonicalObservedAt = new Date(snapshot.observedAt).toISOString()
     assert.deepEqual(snapshot, {
       operationId: request.requestId,
       previousInstanceId: request.instanceId,
       stage: "restart-suppressed",
-      observedAt: new Date(snapshot.observedAt).toISOString(),
+      observedAt: canonicalObservedAt,
     })
     await assert.rejects(readLauncherRestartObservationFile(launchDirectory), { code: "ENOENT" })
   } finally {
@@ -608,11 +609,12 @@ test("when a matching explicit exit follows shutdown, restart remains suppressed
     assert.match(notification, /could not accept graceful shutdown/)
 
     const snapshot = await readRestartObservationSnapshot(scope, request.instanceId)
+    const canonicalObservedAt = new Date(snapshot.observedAt).toISOString()
     assert.deepEqual(snapshot, {
       operationId: request.requestId,
       previousInstanceId: request.instanceId,
       stage: "restart-suppressed",
-      observedAt: new Date(snapshot.observedAt).toISOString(),
+      observedAt: canonicalObservedAt,
     })
     await assert.rejects(readLauncherRestartObservationFile(launchDirectory), { code: "ENOENT" })
     await assert.rejects(readFile(path.join(launchDirectory, "handoff.json")), { code: "ENOENT" })
