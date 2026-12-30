@@ -108,10 +108,9 @@ test("when the installed wrapper changes, ordinary restart hands off without a p
     assert.equal(first.data.operationId, request.requestId)
 
     await replaceInstalledWrapper(executable)
-    const duplicate = await transport.request(record, {
-      ...createRequest(record.instanceId, "restart-wrapper"),
-      nativeTarget,
-    })
+    const pinned = createRequest(record.instanceId, "restart-wrapper")
+    pinned.nativeTarget = nativeTarget
+    const duplicate = await transport.request(record, pinned)
 
     // Assert
     assert.equal(duplicate.data.operationId, request.requestId)
@@ -141,10 +140,8 @@ test("when the first request explicitly pins, an ordinary duplicate does not unp
     supportsInstalledWrapperSelection: true,
   })
   const { ctx, handlers, launchDirectory, nativeTarget, record, sessionFile, transport } = fixture
-  const first = {
-    ...createRequest(record.instanceId, "restart-wrapper"),
-    nativeTarget,
-  }
+  const first = createRequest(record.instanceId, "restart-wrapper")
+  first.nativeTarget = nativeTarget
 
   try {
     await rm(sessionFile)
@@ -233,10 +230,8 @@ test("when an explicit pin changes, restart refuses shutdown and permits retry",
     sessionFile,
     transport,
   } = fixture
-  const first = {
-    ...createRequest(record.instanceId, "restart-wrapper"),
-    nativeTarget,
-  }
+  const first = createRequest(record.instanceId, "restart-wrapper")
+  first.nativeTarget = nativeTarget
   try {
     await rm(sessionFile)
 

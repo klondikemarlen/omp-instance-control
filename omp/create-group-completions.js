@@ -17,7 +17,9 @@ export function createGroupCompletions(getLaunch) {
       cacheByScope.set(scope.id, entry)
     }
     if (entry.inProgress) {
-      if (force) return entry.inProgress.then(() => refresh(scope, cwd, { force }))
+      if (force) {
+        return entry.inProgress.then(() => refresh(scope, cwd, { force }))
+      }
 
       return entry.inProgress
     }
