@@ -16,8 +16,17 @@ import (
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
+const identityHelp = `Usage: ompi control identity
+
+Show the active profile's fingerprint, public key and private route.
+The group administrator can export a public card to a new file at the prompt
+or redirect stdout to a new path:
+  ompi control identity > my-card.ompi
+A new offer replaces the pending exchange. Transfer the card privately.
+`
+
 const groupHelp = `Usage:
-  ompi control identity [--profile NAME] > my-card.ompi
+  ompi control identity > my-card.ompi
   ompi control join [--profile NAME] WORDS|PATH
   ompi control leave [--profile NAME]
   ompi control revoke [--profile NAME] WORDS
@@ -96,7 +105,12 @@ func (ui groupDialog) Confirm(text string) error {
 func runGroupCommand(args []string) (int, error) {
 	action := args[0]
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
-	profile := flags.String("profile", "", "OMP profile")
+	var profile string
+	if action == "identity" {
+		flags.SetOutput(io.Discard)
+	} else {
+		flags.StringVar(&profile, "profile", "", "OMP profile")
+	}
 	var plugin, pending, members, help bool
 	switch action {
 	case "_group-complete":
@@ -112,7 +126,11 @@ func runGroupCommand(args []string) (int, error) {
 		return 2, usageError(err.Error())
 	}
 	if help {
-		fmt.Print(groupHelp)
+		if action == "identity" {
+			fmt.Print(identityHelp)
+		} else {
+			fmt.Print(groupHelp)
+		}
 		return 0, nil
 	}
 	operand := ""
@@ -124,7 +142,7 @@ func runGroupCommand(args []string) (int, error) {
 	} else if len(positionals) != 0 {
 		return 2, usageError(action + " takes no operands")
 	}
-	scope, err := protocol.GetScope(*profile, "")
+	scope, err := protocol.GetScope(profile, "")
 	if err != nil {
 		return 1, err
 	}
@@ -165,7 +183,11 @@ func runGroupCommand(args []string) (int, error) {
 		if !plugin && !linux.IsTerminal(os.Stdout) {
 			output = os.Stdout
 		}
-		return 0, group.Identity(scope, ui, output)
+		err := group.Identity(scope, ui, output)
+		if errors.Is(err, cancelled) {
+			return 0, nil
+		}
+		return 0, err
 	}
 	if !plugin && (!linux.IsTerminal(os.Stdin) || !linux.IsTerminal(os.Stderr)) {
 		return 1, errors.New("membership changes require an interactive terminal or OMP dialog")

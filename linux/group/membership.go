@@ -42,16 +42,24 @@ func expandPath(name string) string {
 	return name
 }
 
-func saveCard(ui Dialog, c card) error {
+func createCardFile(ui Dialog) (*os.File, error) {
 	name, err := ui.Input("Save card to a new file (path)", false)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	file, err := os.OpenFile(expandPath(name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	return os.OpenFile(expandPath(name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+}
+
+func saveCard(ui Dialog, c card) error {
+	file, err := createCardFile(ui)
 	if err != nil {
 		return err
 	}
-	err = json.NewEncoder(file).Encode(c)
+	return writeCard(file, c)
+}
+
+func writeCard(file *os.File, c card) error {
+	err := json.NewEncoder(file).Encode(c)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -86,32 +94,48 @@ func Identity(scope protocol.Scope, ui Dialog, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := ui.Info(describe(n.self)); err != nil {
-		return err
-	}
+	identity := "Profile: " + scope.Profile + "\nFingerprint: " + describe(n.self)
 	s, err := n.current()
 	if err != nil {
+		if displayErr := ui.Info(identity); displayErr != nil {
+			return displayErr
+		}
 		return err
 	}
 	if s.Home != n.self || !s.Roster.contains(n.self.Key) {
 		if output != nil {
 			return errors.New("only the enrolled home administrator can export a merge offer")
 		}
-		return ui.Info("The group administrator manages pairing. Home: " + words(s.Home.Key))
+		return ui.Info(identity + "\nThe group administrator manages pairing. Home: " + words(s.Home.Key))
 	}
-	if output == nil {
-		if err := ui.Confirm("Save a public connection card? A new offer replaces any pending exchange."); err != nil {
+	if output != nil {
+		if err := ui.Info(identity); err != nil {
 			return err
 		}
+		p, err := n.begin(s, card{})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(p.Offer)
 	}
-	p, err := n.begin(s, card{})
+
+	if err := ui.Confirm(identity + "\n\nSave a public connection card? A new offer replaces any pending exchange."); err != nil {
+		return err
+	}
+	// Reserve a new destination before superseding the operator's pending offer.
+	file, err := createCardFile(ui)
 	if err != nil {
 		return err
 	}
-	if output != nil {
-		return json.NewEncoder(output).Encode(p.Offer)
+	p, err := n.begin(s, card{})
+	if err != nil {
+		_ = file.Close()
+		return err
 	}
-	return saveCard(ui, p.Offer)
+	if err := writeCard(file, p.Offer); err != nil {
+		return fmt.Errorf("offer replaced but card could not be saved: %w", err)
+	}
+	return ui.Info("Public connection card saved. Transfer it privately within 15 minutes.")
 }
 
 func Join(scope protocol.Scope, operand string, ui Dialog) error {

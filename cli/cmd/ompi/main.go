@@ -22,7 +22,7 @@ var version = "dev"
 const controlHelp = `Usage:
   ompi control [help [COMMAND] | version]
   ` + listUsage + `
-  ompi control identity [--profile NAME]
+  ompi control identity
   ompi control join [--profile NAME] WORDS|PATH
   ompi control leave [--profile NAME]
   ompi control revoke [--profile NAME] WORDS
@@ -107,7 +107,9 @@ func runControl(args []string) (int, error) {
 			return 0, nil
 		}
 		switch args[1] {
-		case "identity", "join", "leave", "revoke":
+		case "identity":
+			fmt.Print(identityHelp)
+		case "join", "leave", "revoke":
 			fmt.Print(groupHelp)
 		case "list":
 			fmt.Print(listHelp)

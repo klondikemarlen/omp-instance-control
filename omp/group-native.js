@@ -11,12 +11,17 @@ export function nativeInvocation(scope, cwd, launch) {
       env: {
         ...process.env,
         PI_CONFIG_DIR: scope.configRoot,
+        OMP_PROFILE: scope.profile,
         ...(scope.profile === "default" ? { PI_CODING_AGENT_DIR: scope.agentDir } : {}),
         // The slash command records its own usage.
         OMPI_USAGE: "0",
       },
     },
     args(verb, operands) {
+      if (verb === "identity") {
+        return ["control", verb, ...operands]
+      }
+
       return ["control", verb, "--profile", scope.profile, ...operands]
     },
   }

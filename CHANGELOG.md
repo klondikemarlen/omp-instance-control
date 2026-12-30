@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ompi control identity` and `/ompi identity` use the active profile without `--profile`. In OMP, press Escape to dismiss the identity without an error. The home administrator can choose **Yes** to save a public card. Cancelling the path prompt or choosing an existing file keeps the previous offer valid.
+
 - Pair trusted OMP profiles across Linux accounts and private networks. Once paired, live controls including `restart all` span the entire group. Use `leave` for your profile or `revoke` for another member.
 
 - Keep the original OMP config directory setting on restart so OMP can restore the saved model from the same configuration.

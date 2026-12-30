@@ -55,7 +55,7 @@ With ompi 6, you can control your own sessions across Linux accounts and machine
 **Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
 
 ```bash
-# A: Export a public card. Transfer the file privately to B.
+# A: Export a public card to a new path. Transfer the file privately to B.
 ompi control identity > a.ompi
 
 # B: Check A's full key, approve, save the reply and note the separate code.
@@ -67,6 +67,8 @@ ompi control list
 ```
 
 Only one desktop needs to be visible at a time. Verify keys independently or use a trusted transfer. Keep the code separate from the files. An offer lasts 15 minutes; exporting another replaces it. `join` also accepts the other profile's five hyphenated words. They identify a pending exchange or prompt for a card, never search a network. Quote paths containing spaces; prefix a word-shaped filename with `./`. In managed or ordinary OMP use `/ompi identity`, `/ompi join PATH`, `/ompi leave` and `/ompi revoke WORDS`.
+
+Only the group’s home administrator can export an offer. A standalone profile is its own administrator. Other members can inspect their identity in OMP, but redirecting `ompi control identity` fails for them. Always redirect to a new path: the shell can truncate an existing file even when export fails.
 
 A's profile hosts the group. To join populated groups, start from each group's administrator, check the complete membership on A and return to B to run `ompi control join A-WORDS` and approve the same membership. The new group keeps A's home and administrator. Run `ompi control leave` to withdraw your profile or, as administrator, `ompi control revoke WORDS` to withdraw another member even while it is offline. Neither closes any sessions. Returning requires fresh pairing.
 
