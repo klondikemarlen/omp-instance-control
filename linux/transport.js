@@ -5,12 +5,14 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 
+import { ProtocolError, validateRequest, validateResponse } from "../protocol/index.js"
 import {
-  ProtocolError,
-  PROTOCOL_VERSION,
-  validateRequest,
-  validateResponse,
-} from "../protocol/index.js"
+  assertExistingPrivateDirectory,
+  assertPrivateFile,
+  currentUid,
+  readPrivateJson,
+} from "./private-files.js"
+import { createRestartExitReader } from "./restart-exit.js"
 
 function scopeDirectoryName(scopeId) {
   if (typeof scopeId !== "string" || scopeId.length === 0) {
@@ -22,9 +24,6 @@ function scopeDirectoryName(scopeId) {
 const MAX_FRAME_BYTES = 128 * 1024
 const REQUEST_TIMEOUT_MS = 5_000
 const INSTANCE_ID = /^[a-f0-9]{32}$/
-// Match the private runtime receipt in restart_exit.go.
-const RESTART_EXIT_DIRECTORY = "restart-exits-v1"
-const RESTART_EXIT_TTL_MS = 24 * 60 * 60 * 1000
 const SEND_CONTEXT_STATE_DIRECTORY = [".omp", "agent", "editor-context-bridge.json.d"]
 const SEND_CONTEXT_HEALTH_TIMEOUT_MS = 500
 const MAX_HEALTH_RESPONSE_BYTES = 4096
@@ -86,30 +85,6 @@ export async function readSendContextMetadata(instanceRecord) {
 
   if (matchingState === undefined) return null
   return verifySendContextHealth(matchingState)
-}
-
-async function assertExistingPrivateDirectory(directory) {
-  const absolute = path.resolve(directory)
-  const components = absolute.split(path.sep).filter(Boolean)
-  let current = path.parse(absolute).root
-  for (const component of components) {
-    current = path.join(current, component)
-    const info = await lstat(current)
-    if (info.isSymbolicLink() || !info.isDirectory()) {
-      throw new Error(`Unsafe private directory: ${current}`)
-    }
-    if (current === absolute) {
-      if (info.uid !== currentUid() || (info.mode & 0o077) !== 0) {
-        throw new Error(`Unsafe private directory: ${current}`)
-      }
-      continue
-    }
-    const trustedOwner = info.uid === 0 || info.uid === currentUid()
-    const stickyTmp = current === "/tmp" && info.uid === 0 && (info.mode & 0o1000) !== 0
-    if (!trustedOwner || ((info.mode & 0o022) !== 0 && !stickyTmp)) {
-      throw new Error(`Unsafe private directory ancestor: ${current}`)
-    }
-  }
 }
 
 async function verifySendContextHealth(state) {
@@ -197,10 +172,6 @@ async function readBoundedJson(response) {
   }
 }
 
-function currentUid() {
-  return typeof process.getuid === "function" ? process.getuid() : os.userInfo().uid
-}
-
 export function getRuntimeRoot(env = process.env) {
   if (process.platform !== "linux") {
     throw new Error(`Linux transport is unsupported on ${process.platform}`)
@@ -259,26 +230,6 @@ export async function ensurePrivateDirectory(directory) {
   }
 }
 
-async function assertPrivateFile(file) {
-  let info
-  try {
-    info = await lstat(file)
-  } catch (error) {
-    if (error.code === "ENOENT") return null
-    throw error
-  }
-  if (info.isSymbolicLink() || !info.isFile()) {
-    throw new Error(`Unsafe private file: ${file} is not a regular file`)
-  }
-  if (info.uid !== currentUid()) {
-    throw new Error(`Unsafe private file: ${file} is not owned by the current user`)
-  }
-  if ((info.mode & 0o077) !== 0) {
-    throw new Error(`Unsafe private file: ${file} is accessible by other users`)
-  }
-  return info
-}
-
 export async function writePrivateJson(file, value) {
   await ensurePrivateDirectory(path.dirname(file))
   await assertPrivateFile(file)
@@ -301,20 +252,6 @@ export async function writePrivateJson(file, value) {
     await unlink(temporary).catch((error) => {
       if (error.code !== "ENOENT") throw error
     })
-  }
-}
-
-export async function readPrivateJson(file) {
-  await assertPrivateFile(file)
-  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-  try {
-    const info = await handle.stat()
-    if (!info.isFile() || info.uid !== currentUid() || (info.mode & 0o077) !== 0) {
-      throw new Error(`Unsafe private file: ${file}`)
-    }
-    return JSON.parse(await handle.readFile("utf8"))
-  } finally {
-    await handle.close()
   }
 }
 
@@ -486,36 +423,7 @@ export async function createTransport(scope, { env = process.env } = {}) {
   const directory = path.join(runtimeRoot, scopeDirectoryName(scope?.id))
   await ensurePrivateDirectory(directory)
 
-  async function restartExited(instanceId, operationId) {
-    if (typeof instanceId !== "string" || !INSTANCE_ID.test(instanceId)) return false
-    if (typeof operationId !== "string" || operationId.length === 0 || operationId.length > 128) {
-      return false
-    }
-
-    const receipts = path.join(directory, RESTART_EXIT_DIRECTORY)
-    const operationDigest = createHash("sha256").update(operationId).digest("hex")
-    const file = path.join(receipts, `${instanceId}-${operationDigest}.json`)
-    try {
-      const info = await assertPrivateFile(file)
-      if (!info || info.size > 1024) return false
-
-      const ageMs = Date.now() - Math.floor(info.mtimeMs)
-      if (ageMs < 0 || ageMs >= RESTART_EXIT_TTL_MS) return false
-
-      await assertExistingPrivateDirectory(receipts)
-      const receipt = await readPrivateJson(file)
-      return (
-        receipt?.version === PROTOCOL_VERSION &&
-        Object.keys(receipt).length === 4 &&
-        receipt.scope === scope.id &&
-        receipt.instanceId === instanceId &&
-        receipt.operationId === operationId
-      )
-    } catch {
-      // Missing or unsafe evidence is not a completed exit.
-      return false
-    }
-  }
+  const restartExited = createRestartExitReader(scope, directory)
 
   async function readRecords() {
     const entries = await readdir(directory, { withFileTypes: true })

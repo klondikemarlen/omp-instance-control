@@ -12,10 +12,10 @@ import { syncBuiltinESMExports } from "node:module"
 import { afterEach, test } from "node:test"
 
 import { listInstances, restartInstances } from "../../cli/client.js"
+import { readPrivateJson } from "../../linux/private-files.js"
 import {
   createTransport,
   ensurePrivateDirectory,
-  readPrivateJson,
   readSendContextMetadata,
   writePrivateJson,
 } from "../../linux/transport.js"
@@ -63,7 +63,8 @@ function restartExitReceiptPath(transport, instanceId, operationId) {
   return path.join(transport.directory, "restart-exits-v1", `${instanceId}-${digest}.json`)
 }
 
-test("restart exit receipts are scoped and independently readable by multiple observers", async () => {
+test("when two observers check the same exit, both see only the matching scope, launch and operation", async () => {
+  // Arrange
   const root = await createRoot()
   const transport = await transportFor(root, SCOPE_A)
   const otherObserver = await transportFor(root, SCOPE_A)
@@ -77,14 +78,19 @@ test("restart exit receipts are scoped and independently readable by multiple ob
     operationId,
   })
 
-  assert.equal(await transport.restartExited(INSTANCE_A, operationId), true)
-  assert.equal(await otherObserver.restartExited(INSTANCE_A, operationId), true)
+  // Act
+  const first = await transport.restartExited(INSTANCE_A, operationId)
+  const second = await otherObserver.restartExited(INSTANCE_A, operationId)
+
+  // Assert
+  assert.equal(first, true)
+  assert.equal(second, true)
   assert.equal(await otherScope.restartExited(INSTANCE_A, operationId), false)
   assert.equal(await transport.restartExited(INSTANCE_B, operationId), false)
   assert.equal(await transport.restartExited(INSTANCE_A, "a different operation"), false)
 })
 
-test("malformed, stale, and public exit receipts do not prove completion", async () => {
+async function createExitReceipt() {
   const root = await createRoot()
   const transport = await transportFor(root, SCOPE_A)
   const operationId = "operation"
@@ -95,23 +101,57 @@ test("malformed, stale, and public exit receipts do not prove completion", async
     instanceId: INSTANCE_A,
     operationId,
   }
-  await writePrivateJson(file, {
-    ...receipt,
-    scope: SCOPE_B.id,
-  })
-  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
-
-  await writeFile(file, "not JSON")
-  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
-
   await writePrivateJson(file, receipt)
+  return { transport, operationId, file, receipt }
+}
+
+test("when the receipt names another scope, the exit is not confirmed", async () => {
+  // Arrange
+  const { transport, operationId, file, receipt } = await createExitReceipt()
+  await writePrivateJson(file, { ...receipt, scope: SCOPE_B.id })
+
+  // Act
+  const exited = await transport.restartExited(INSTANCE_A, operationId)
+
+  // Assert
+  assert.equal(exited, false)
+})
+
+test("when the receipt is malformed, the exit is not confirmed", async () => {
+  // Arrange
+  const { transport, operationId, file } = await createExitReceipt()
+  await writeFile(file, "not JSON")
+
+  // Act
+  const exited = await transport.restartExited(INSTANCE_A, operationId)
+
+  // Assert
+  assert.equal(exited, false)
+})
+
+test("when the receipt has expired, the exit is not confirmed", async () => {
+  // Arrange
+  const { transport, operationId, file } = await createExitReceipt()
   const expired = new Date("2000-01-01T00:00:00Z")
   await utimes(file, expired, expired)
-  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
 
-  await writePrivateJson(file, receipt)
+  // Act
+  const exited = await transport.restartExited(INSTANCE_A, operationId)
+
+  // Assert
+  assert.equal(exited, false)
+})
+
+test("when the receipt is readable by other users, the exit is not confirmed", async () => {
+  // Arrange
+  const { transport, operationId, file } = await createExitReceipt()
   await chmod(file, 0o644)
-  assert.equal(await transport.restartExited(INSTANCE_A, operationId), false)
+
+  // Act
+  const exited = await transport.restartExited(INSTANCE_A, operationId)
+
+  // Assert
+  assert.equal(exited, false)
 })
 
 async function disconnectBeforeReading(socketPath, request) {

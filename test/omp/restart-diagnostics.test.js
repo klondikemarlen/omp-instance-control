@@ -148,9 +148,17 @@ test("when a replacement serves its live record, its restart is observed online"
 
 test("when a replacement cannot refresh its initial record, it leaves no online observation", async () => {
   // Arrange
+  let sessionIdReads = 0
   const options = {
     lastRestart: replacementRestart,
-    failRefresh: true,
+    getSessionId() {
+      sessionIdReads += 1
+      if (sessionIdReads === 2) {
+        throw new Error("Initial record unavailable")
+      }
+
+      return "cwd-session"
+    },
   }
 
   // Act

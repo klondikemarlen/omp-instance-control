@@ -134,60 +134,88 @@ test("when the installed wrapper changes, ordinary restart hands off without a p
   }
 })
 
-for (const scenario of [
-  {
-    name: "when the first request explicitly pins, an ordinary duplicate does not unpin it",
-    advertisesSelection: true,
-    explicitPin: true,
-  },
-  {
-    name: "when capability is not boolean true, the handoff retains the admission pin",
-    advertisesSelection: "true",
-    explicitPin: false,
-  },
-]) {
-  test(scenario.name, async () => {
-    // Arrange
-    const fixture = await createRestartDirectoryFixture({
-      withInstalledWrapper: true,
-      supportsInstalledWrapperSelection: scenario.advertisesSelection,
-    })
-    const { ctx, handlers, launchDirectory, nativeTarget, record, sessionFile, transport } = fixture
-    const first = createRequest(record.instanceId, "restart-wrapper")
-    if (scenario.explicitPin) first.nativeTarget = nativeTarget
-
-    try {
-      await rm(sessionFile)
-
-      // Act
-      const accepted = await transport.request(record, first)
-      const duplicate = await transport.request(
-        record,
-        createRequest(record.instanceId, "restart-wrapper")
-      )
-
-      // Assert
-      assert.equal(accepted.data.operationId, first.requestId)
-      assert.equal(duplicate.data.operationId, first.requestId)
-      assert.equal(fixture.shutdowns, 0)
-
-      // Act
-      await materializeTranscript(sessionFile)
-      await handlers.get("agent_end")({}, ctx)
-      await handlers.get("session_shutdown")({}, ctx)
-
-      const handoff = JSON.parse(await readFile(path.join(launchDirectory, "handoff.json"), "utf8"))
-
-      // Assert
-      assert.equal(fixture.shutdowns, 1)
-      assert.equal(handoff.operationId, first.requestId)
-      assert.equal(handoff.restartWrapper, true)
-      assert.deepEqual(handoff.nativeTarget, nativeTarget)
-    } finally {
-      await fixture.close()
-    }
+test("when the first request explicitly pins, an ordinary duplicate does not unpin it", async () => {
+  // Arrange
+  const fixture = await createRestartDirectoryFixture({
+    withInstalledWrapper: true,
+    supportsInstalledWrapperSelection: true,
   })
-}
+  const { ctx, handlers, launchDirectory, nativeTarget, record, sessionFile, transport } = fixture
+  const first = {
+    ...createRequest(record.instanceId, "restart-wrapper"),
+    nativeTarget,
+  }
+
+  try {
+    await rm(sessionFile)
+
+    // Act
+    const accepted = await transport.request(record, first)
+    const duplicate = await transport.request(
+      record,
+      createRequest(record.instanceId, "restart-wrapper")
+    )
+
+    // Assert
+    assert.equal(accepted.data.operationId, first.requestId)
+    assert.equal(duplicate.data.operationId, first.requestId)
+    assert.equal(fixture.shutdowns, 0)
+
+    // Act
+    await materializeTranscript(sessionFile)
+    await handlers.get("agent_end")({}, ctx)
+    await handlers.get("session_shutdown")({}, ctx)
+
+    // Assert
+    const handoff = JSON.parse(await readFile(path.join(launchDirectory, "handoff.json"), "utf8"))
+    assert.equal(fixture.shutdowns, 1)
+    assert.equal(handoff.operationId, first.requestId)
+    assert.equal(handoff.restartWrapper, true)
+    assert.deepEqual(handoff.nativeTarget, nativeTarget)
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("when capability is not boolean true, the handoff retains the admission pin", async () => {
+  // Arrange
+  const fixture = await createRestartDirectoryFixture({
+    withInstalledWrapper: true,
+    supportsInstalledWrapperSelection: "true",
+  })
+  const { ctx, handlers, launchDirectory, nativeTarget, record, sessionFile, transport } = fixture
+  const first = createRequest(record.instanceId, "restart-wrapper")
+
+  try {
+    await rm(sessionFile)
+
+    // Act
+    const accepted = await transport.request(record, first)
+    const duplicate = await transport.request(
+      record,
+      createRequest(record.instanceId, "restart-wrapper")
+    )
+
+    // Assert
+    assert.equal(accepted.data.operationId, first.requestId)
+    assert.equal(duplicate.data.operationId, first.requestId)
+    assert.equal(fixture.shutdowns, 0)
+
+    // Act
+    await materializeTranscript(sessionFile)
+    await handlers.get("agent_end")({}, ctx)
+    await handlers.get("session_shutdown")({}, ctx)
+
+    // Assert
+    const handoff = JSON.parse(await readFile(path.join(launchDirectory, "handoff.json"), "utf8"))
+    assert.equal(fixture.shutdowns, 1)
+    assert.equal(handoff.operationId, first.requestId)
+    assert.equal(handoff.restartWrapper, true)
+    assert.deepEqual(handoff.nativeTarget, nativeTarget)
+  } finally {
+    await fixture.close()
+  }
+})
 
 test("when an explicit pin changes, restart refuses shutdown and permits retry", async () => {
   // Arrange

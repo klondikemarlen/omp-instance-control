@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
+
+import { createRequest } from "../../protocol/index.js"
+import { createRestartDirectoryFixture } from "./restart-directory-fixture.js"
 
 const fixtureURL = new URL("./restart-directory-fixture.js", import.meta.url)
 const protocolURL = new URL("../../protocol/index.js", import.meta.url)
@@ -51,4 +54,23 @@ test("when a restart waits for its first saved response, acceptance leaves evide
 
   // Assert: the child's acknowledgement and private marker agreed before teardown.
   assert.equal(result.status, 0, result.stderr || result.error?.message)
+})
+
+test("when the working directory disappears, restart is refused without an acceptance marker", async (t) => {
+  // Arrange
+  const fixture = await createRestartDirectoryFixture()
+  t.after(() => fixture.close())
+  const { cwd, moved, launchDirectory, transport, record } = fixture
+  const request = createRequest(record.instanceId, "restart")
+  const marker = path.join(launchDirectory, "restart-accepted.json")
+  await rename(cwd, moved)
+
+  // Act
+  const response = await transport.request(record, request)
+
+  // Assert
+  assert.equal(response.ok, false)
+  assert.equal(response.error.code, "CWD_UNAVAILABLE")
+  assert.equal(fixture.shutdowns, 0)
+  await assert.rejects(readFile(marker), { code: "ENOENT" })
 })

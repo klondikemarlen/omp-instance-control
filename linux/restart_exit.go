@@ -20,7 +20,7 @@ const (
 // Include our atomic writer's temp files so an interrupted write does not accumulate.
 var restartExitFilename = regexp.MustCompile(`^[a-f0-9]{32}-[a-f0-9]{64}\.json(\.[0-9]+\.[a-f0-9]{32}\.tmp)?$`)
 
-// recordRestartAccepted in restart-diagnostics.js writes this launch-local marker.
+// recordRestartAccepted in restart-exit.js writes this launch-local marker.
 type acceptedRestart struct {
 	launchRegistration
 	OperationID string `json:"operationId"`
@@ -53,7 +53,7 @@ func validRestartExitIdentity(version int, instanceID, operationID string) bool 
 	}) == nil
 }
 
-// Keep the receipt schema, filename, and retention in sync with restartExited in transport.js.
+// Keep the receipt schema, filename, and retention in sync with restartExited in restart-exit.js.
 type restartExitReceipt struct {
 	Version     int    `json:"version"`
 	Scope       string `json:"scope"`

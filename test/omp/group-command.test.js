@@ -4,10 +4,11 @@ import path from "node:path"
 import test from "node:test"
 
 import { createTransport } from "../../linux/transport.js"
-import instanceControl from "../../omp/index.js"
 import { getScope } from "../../protocol/index.js"
 import { createCommand, createContext, createFixture } from "./command-fixture.js"
 import { createEventBus, createExtensionApi } from "./lifecycle-fixture.js"
+
+import instanceControl from "../../omp/index.js"
 
 const peerWords = "forest-silver-ocean-stone-breeze"
 const remoteId = "a".repeat(32)

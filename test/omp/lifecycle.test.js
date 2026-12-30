@@ -402,7 +402,15 @@ test("when the first transcript is missing, restart waits for persistence and re
     assert.equal(shutdownsAfterPersistence, 1)
     assert.equal(shutdownsAfterContextChange, 1)
     await assert.rejects(readFile(path.join(launchDirectory, "handoff.json")), { code: "ENOENT" })
-    await assertRestartSuppressed(scope, launchDirectory, request)
+
+    const snapshot = await readRestartObservationSnapshot(scope, request.instanceId)
+    assert.deepEqual(snapshot, {
+      operationId: request.requestId,
+      previousInstanceId: request.instanceId,
+      stage: "restart-suppressed",
+      observedAt: new Date(snapshot.observedAt).toISOString(),
+    })
+    await assert.rejects(readLauncherRestartObservationFile(launchDirectory), { code: "ENOENT" })
   } finally {
     await handlers.get("session_shutdown")?.({}, ctx)
     for (const [key, value] of Object.entries(previous)) {
@@ -598,7 +606,15 @@ test("when a matching explicit exit follows shutdown, restart remains suppressed
     assert.equal(rejectedWrapper.ok, false)
     assert.equal(rejectedWrapper.error.code, "EXPLICIT_EXIT_REQUESTED")
     assert.match(notification, /could not accept graceful shutdown/)
-    await assertRestartSuppressed(scope, launchDirectory, request)
+
+    const snapshot = await readRestartObservationSnapshot(scope, request.instanceId)
+    assert.deepEqual(snapshot, {
+      operationId: request.requestId,
+      previousInstanceId: request.instanceId,
+      stage: "restart-suppressed",
+      observedAt: new Date(snapshot.observedAt).toISOString(),
+    })
+    await assert.rejects(readLauncherRestartObservationFile(launchDirectory), { code: "ENOENT" })
     await assert.rejects(readFile(path.join(launchDirectory, "handoff.json")), { code: "ENOENT" })
   } finally {
     await handlers.get("session_shutdown")?.({}, ctx)
@@ -748,18 +764,13 @@ test("when an installed update appears during manual restart, it only notifies a
   }
 })
 
-async function assertRestartSuppressed(scope, launchDirectory, request) {
-  const file = observationFile(scope, request.instanceId)
-  const snapshot = JSON.parse(await readFile(file, "utf8"))
-  assert.deepEqual(snapshot, {
-    operationId: request.requestId,
-    previousInstanceId: request.instanceId,
-    stage: "restart-suppressed",
-    observedAt: new Date(snapshot.observedAt).toISOString(),
-  })
-  await assert.rejects(readFile(path.join(launchDirectory, "restart-observation.json")), {
-    code: "ENOENT",
-  })
+async function readRestartObservationSnapshot(scope, previousInstanceId) {
+  const file = observationFile(scope, previousInstanceId)
+  return JSON.parse(await readFile(file, "utf8"))
+}
+
+function readLauncherRestartObservationFile(launchDirectory) {
+  return readFile(path.join(launchDirectory, "restart-observation.json"))
 }
 
 test("when status is queried, the loaded OMP version is included only when available", async () => {
