@@ -19,7 +19,8 @@ import (
 const identityHelp = `Usage: ompi control identity
 
 Show the active profile's fingerprint, public key and private route.
-To export a new public card, choose a new file at the prompt or redirect stdout:
+The group administrator can export a public card to a new file at the prompt
+or redirect stdout to a new path:
   ompi control identity > my-card.ompi
 A new offer replaces the pending exchange. Transfer the card privately.
 `

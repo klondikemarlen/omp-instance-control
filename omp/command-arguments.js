@@ -7,7 +7,8 @@ import { RESUME_HELP } from "./pr-resume.js"
 export const PAIRING_HELP = {
   identity: [
     "Usage: /ompi identity",
-    "Show the active profile's fingerprint, public key and private route. Saving a card is optional.",
+    "Show the active profile's fingerprint, public key and private route.",
+    "The group administrator can also save a public connection card.",
   ],
   join: [
     "Usage: /ompi join WORDS|PATH [--profile NAME]",
@@ -357,7 +358,9 @@ function parsePairingArguments(args) {
   }
 
   const options = { help: { type: "boolean", short: "h" } }
-  if (operation !== "identity") options.profile = { type: "string" }
+  if (operation !== "identity") {
+    options.profile = { type: "string" }
+  }
 
   const { values, positionals } = parseArgs({ args: tokens, options, allowPositionals: true })
   if (values.help) return { action: "help", helpTarget: operation }
