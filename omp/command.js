@@ -15,24 +15,21 @@ import { prepareTakeover } from "./take-over.js"
 import { listRecoveryCheckpoints, listRecoverySlotIds } from "../linux/recovery.js"
 import { recordSlashUsage } from "../linux/usage.js"
 import {
-  hasControlGroup,
-  PAIRING_HELP,
-  readGroupCompletions,
-  runGroupLive,
-  runGroupPairing,
-} from "./group.js"
-import {
   ACTION_COMPLETIONS,
   COMMAND,
+  PAIRING_HELP,
   parseOmpiArguments,
   RESTART_TARGET,
   RESTORE_OPERATIONS,
   RETIRED_RESTORE_IMPORT,
   SEND_ACTIONS,
 } from "./command-arguments.js"
+import { createGroupCompletions } from "./create-group-completions.js"
+import { hasControlGroup, runGroupLive } from "./group.js"
 import { createRestoreCommand, getRestoreScope } from "./recovery-command.js"
 import { resumePullRequest, RESUME_HELP } from "./pr-resume.js"
 import { observationSignal, requestWrapperRestart, selfRestartMessage } from "./restart.js"
+import { runGroupPairing } from "./run-group-pairing.js"
 
 const PROGRESS_WIDGET = "ompi-restart-progress"
 const ROOT_COMPLETIONS = ["help", "version", ...ACTION_COMPLETIONS]
@@ -43,7 +40,6 @@ const LIST_COMPLETIONS = ["--profile", "--json"]
 const RESTORE_LIST_COMPLETIONS = ["--json", "--from", "--profile"]
 const RESTORE_SAVE_COMPLETIONS = ["--instance", "--profile"]
 const RESTORE_HISTORY_COMPLETIONS = ["--json", "--profile"]
-const GROUP_COMPLETION_MAX_AGE = 2_000
 
 const SEND_COMPLETIONS = ["--profile", "--json"]
 
@@ -232,7 +228,7 @@ function getArgumentCompletions(
   profileNames,
   defaultScope,
   recoveryIds,
-  { liveTargets, groupCompletions }
+  { liveTargets, groupSuggestions }
 ) {
   const trailingSpace = /\s$/.test(argumentText)
   const tokens = argumentText.trim() ? argumentText.trim().split(/\s+/) : []
@@ -305,7 +301,7 @@ function getArgumentCompletions(
     }
     if (context.positionals.length !== 0 || !["join", "revoke"].includes(command)) return []
 
-    const suggestions = groupCompletions(completedTokens)
+    const suggestions = groupSuggestions(completedTokens)
     const words = command === "join" ? suggestions?.pending : suggestions?.members
     return completionValues(
       (words ?? []).map((word) => completionItem(word)),
@@ -534,57 +530,30 @@ export function registerOmpiCommand(
 ) {
   const keybindings = pi.pi.KeybindingsManager.inMemory({ "app.clear": "ctrl+c" })
   const completionIds = new Map()
-  const groupSuggestions = new Map()
+  const groupCompletions = createGroupCompletions(() => getRuntime()?.launch)
   const completionNames = new Map()
   const recoveryIds = new Map()
   let completionCwd
   let profileNames = ["default"]
 
-  function refreshGroupCompletions(scope, cwd, { force = false } = {}) {
-    if (!hasControlGroup(scope)) {
-      groupSuggestions.delete(scope.id)
-      return
-    }
-
-    let cache = groupSuggestions.get(scope.id)
-    if (!cache) {
-      cache = { checkedAt: 0 }
-      groupSuggestions.set(scope.id, cache)
-    }
-    if (cache.inProgress) {
-      return force
-        ? cache.inProgress.then(() => refreshGroupCompletions(scope, cwd, { force }))
-        : cache.inProgress
-    }
-    if (!force && Date.now() - cache.checkedAt < GROUP_COMPLETION_MAX_AGE) return
-
-    cache.inProgress = readGroupCompletions(scope, cwd, getRuntime()?.launch)
-      .then(
-        (values) => {
-          cache.values = values
-        },
-        () => {
-          cache.values = undefined
-        }
-      )
-      .finally(() => {
-        cache.checkedAt = Date.now()
-        cache.inProgress = undefined
-      })
-    return cache.inProgress
-  }
-
   function completionScope(tokens) {
     return controlScope(completionCwd, selectedProfile(tokens), getRuntime()?.launch.scope)
   }
 
-  function groupCompletions(tokens) {
+  function refreshAndReadGroupSuggestions(scope) {
+    try {
+      groupCompletions.refresh(scope, completionCwd)
+      return groupCompletions.suggestions(scope)
+    } catch {
+      return undefined
+    }
+  }
+
+  function groupSuggestions(tokens) {
     if (!completionCwd) return undefined
 
     try {
-      const scope = completionScope(tokens)
-      refreshGroupCompletions(scope, completionCwd)
-      return groupSuggestions.get(scope.id)?.values
+      return refreshAndReadGroupSuggestions(completionScope(tokens))
     } catch {
       return undefined
     }
@@ -593,9 +562,10 @@ export function registerOmpiCommand(
   function liveTargets(tokens) {
     try {
       const scope = completionScope(tokens)
-      const group = groupCompletions(tokens)
-      if (group?.linked) return group.targets
-
+      if (completionCwd) {
+        const group = refreshAndReadGroupSuggestions(scope)
+        if (group?.linked) return group.targets
+      }
       return completionIds.get(scope.id) ?? []
     } catch {
       return []
@@ -662,7 +632,7 @@ export function registerOmpiCommand(
       })
       await Promise.all([
         ...refreshDiscovery,
-        refreshGroupCompletions(scope, ctx.cwd),
+        groupCompletions.refresh(scope, ctx.cwd),
         refreshSavedNameCompletions(profiles),
       ])
     } catch {
@@ -688,7 +658,7 @@ export function registerOmpiCommand(
         profileNames,
         getRuntime()?.launch.scope,
         recoveryIds,
-        { liveTargets, groupCompletions }
+        { liveTargets, groupSuggestions }
       )
     },
     async handler(args, ctx) {
@@ -838,7 +808,7 @@ export function registerOmpiCommand(
         const scope = controlScope(ctx.cwd, normalizeProfile(values.profile), launch?.scope)
         if (action === "pair") {
           await runGroupPairing(ctx, operation, target, scope, launch)
-          await refreshGroupCompletions(scope, ctx.cwd, { force: true })
+          await groupCompletions.refresh(scope, ctx.cwd, { force: true })
           return
         }
 
@@ -875,7 +845,7 @@ export function registerOmpiCommand(
             action === "list" ||
             rows?.some((row) => row.status === "restarted" || row.status === "exited")
           ) {
-            await refreshGroupCompletions(scope, ctx.cwd, { force: true })
+            await groupCompletions.refresh(scope, ctx.cwd, { force: true })
           }
           return
         }

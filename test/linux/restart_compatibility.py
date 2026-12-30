@@ -125,6 +125,13 @@ class Conversation:
     profile: str
 
 
+@dataclass(frozen=True)
+class OpenedSession:
+    conversation: Conversation
+    terminal: Terminal
+    registration: dict
+
+
 class Smoke:
     def __init__(self, root, omp):
         self.root = root
@@ -189,7 +196,7 @@ class Smoke:
         staged = self.installed.with_name("new-ompi")
         shutil.copy2(executable, staged)
         staged.replace(self.installed)
-        return self.version(self.installed, "control", "version")
+        return self.version(self.installed, "control", "version").removeprefix("ompi ")
 
     def pause(self, duration):
         terminals = {terminal.fd: terminal for terminal in self.terminals if terminal.fd is not None}
@@ -312,7 +319,7 @@ class Smoke:
         data = self.wait(label, find, [terminal])
         self.observe(label, session, data, model)
         self.check_native(data, terminal, version, version, image(self.installed))
-        return terminal, data
+        return OpenedSession(session, terminal, data)
 
     def exit_terminal(self, terminal):
         os.write(terminal.fd, b"\x04")  # Ctrl-D on an empty editor; never submit a turn.
@@ -320,97 +327,176 @@ class Smoke:
         require(status == 0, f"{terminal.name} did not exit cleanly: {status}")
         terminal.close()
 
-    def run(self, candidate, previous):
+    def run(self, candidate, previous, legacy_previous):
         report("OMP", self.version(self.omp, "--version"))
-        version = self.install(candidate, "candidate").removeprefix("ompi ")
-        report("candidate installed", version)
-        self.scenario(version)
-        if previous:
-            old_version = self.install(previous, "previous").removeprefix("ompi ")
-            report("previous installed", old_version)
-            self.scenario(old_version, (candidate, version))
+        candidate_version = self.restart_candidate_only(candidate)
+        if previous is not None:
+            self.restart_after_live_upgrade(previous, candidate, candidate_version)
+        if legacy_previous is not None:
+            self.refuse_legacy_restart(legacy_previous, candidate, candidate_version)
 
-    def scenario(self, initial_version, upgrade=None):
-        prefix = "upgrade" if upgrade else "candidate"
+    def restart_candidate_only(self, candidate):
+        # Arrange
+        version = self.install(candidate, "candidate")
+        report("candidate installed", version)
         first = self.transcript()
         second = self.transcript()
         control = self.transcript(PROFILE)
-        terminal, _ = self.open(f"{prefix} --resume UUID", first, "--resume", initial_version)
-        self.exit_terminal(terminal)
-        targets = [self.open(f"{prefix} -r path", first, "-r", initial_version),
-                   self.open(f"{prefix} second target", second, "-r", initial_version)]
-        control_terminal, control_before = self.open(f"{prefix} named control", control, "-r", initial_version)
-        old_image = image(self.installed)
-        installed_version = initial_version
-        terminals = [terminal for terminal, _ in targets] + [control_terminal]
+        resumed = self.open("candidate --resume UUID", first, "--resume", version)
+        self.exit_terminal(resumed.terminal)
+        targets = (
+            self.open("candidate -r path", first, "-r", version),
+            self.open("candidate second target", second, "-r", version),
+        )
+        named_control = self.open("candidate named control", control, "-r", version)
+        original_image = image(self.installed)
+        originals = {target.registration["instanceId"]: target for target in targets}
 
-        if upgrade:
-            candidate, installed_version = upgrade
-            actual = self.install(candidate, "replacement").removeprefix("ompi ")
-            require(actual == installed_version, f"installed {actual}, expected {installed_version}")
-            installed_image = image(self.installed)
-            require(installed_image != old_image, "candidate did not replace the installed executable")
-            report("live install", {"oldVersion": initial_version, "installedVersion": installed_version,
-                                    "oldImage": old_image, "installedImage": installed_image})
-            for profile, originals in (("default", targets), (PROFILE, [(control_terminal, control_before)])):
-                self.wait(f"{profile} live upgrade detection", lambda: self.detect_install(
-                    profile, originals, initial_version, installed_version, old_image), terminals)
-
+        # Act
         status, results = self.control("restart", "all")
-        report(f"{prefix} restart all (exit {status})", results)
-        originals = {data["instanceId"]: (session, terminal, data)
-                     for session, (terminal, data) in zip((first, second), targets)}
+        report(f"candidate restart all (exit {status})", results)
+
+        # Assert
+        self.check_restart_selection("candidate", results, originals)
+        require(status == 0, f"candidate restart all failed (exit {status})")
+        self.check_replacements("candidate", results, originals, version)
+        self.check_named_control("candidate", named_control, version, version, original_image)
+
+        for session in (*targets, named_control):
+            self.exit_terminal(session.terminal)
+
+        missing = self.transcript(model=f"{PROVIDER}/missing")
+        fallback = self.open("unavailable saved model (fallback)", missing, "-r", version, model=FALLBACK)
+        self.exit_terminal(fallback.terminal)
+        return version
+
+    def open_upgrade_sessions(self, previous_version):
+        first = self.transcript()
+        second = self.transcript()
+        control = self.transcript(PROFILE)
+        resumed = self.open("upgrade --resume UUID", first, "--resume", previous_version)
+        self.exit_terminal(resumed.terminal)
+        targets = (
+            self.open("upgrade -r path", first, "-r", previous_version),
+            self.open("upgrade second target", second, "-r", previous_version),
+        )
+        named_control = self.open("upgrade named control", control, "-r", previous_version)
+        return targets, named_control
+
+    def replace_live_install(self, candidate, candidate_version, previous_version, original_image, targets, named_control):
+        installed_version = self.install(candidate, "replacement")
+        require(installed_version == candidate_version,
+                f"installed {installed_version}, expected {candidate_version}")
+        installed_image = image(self.installed)
+        require(installed_image != original_image, "candidate did not replace the installed executable")
+        report("live install", {
+            "oldVersion": previous_version,
+            "installedVersion": installed_version,
+            "oldImage": original_image,
+            "installedImage": installed_image,
+        })
+
+        terminals = tuple(session.terminal for session in (*targets, named_control))
+        for profile, sessions in (("default", targets), (PROFILE, (named_control,))):
+            self.wait(f"{profile} live upgrade detection", lambda: self.detect_install(
+                profile, sessions, previous_version, installed_version, original_image), terminals)
+
+    def restart_after_live_upgrade(self, previous, candidate, candidate_version):
+        # Arrange
+        previous_version = self.install(previous, "previous")
+        report("previous installed", previous_version)
+        original_image = image(self.installed)
+        targets, named_control = self.open_upgrade_sessions(previous_version)
+        originals = {target.registration["instanceId"]: target for target in targets}
+        require(all(target.registration["canRestart"] for target in targets),
+                "supported predecessor must be restart-ready before upgrade")
+
+        # Act
+        self.replace_live_install(candidate, candidate_version, previous_version, original_image, targets, named_control)
+        status, results = self.control("restart", "all")
+        report(f"upgrade restart all (exit {status})", results)
+
+        # Assert
+        self.check_restart_selection("upgrade", results, originals)
+        require(status == 0, f"supported upgrade restart all failed (exit {status})")
+        self.check_replacements("upgrade", results, originals, candidate_version)
+        self.check_named_control("upgrade", named_control, previous_version, candidate_version, original_image)
+
+        for session in (*targets, named_control):
+            self.exit_terminal(session.terminal)
+
+    def refuse_legacy_restart(self, legacy_previous, candidate, candidate_version):
+        # Arrange
+        legacy_version = self.install(legacy_previous, "legacy")
+        report("legacy installed", legacy_version)
+        original_image = image(self.installed)
+        targets, named_control = self.open_upgrade_sessions(legacy_version)
+        originals = {target.registration["instanceId"]: target for target in targets}
+        require(all(target.registration["canRestart"] is False for target in targets),
+                "legacy fixture must lack wrapper restart before upgrade")
+
+        # Act
+        self.replace_live_install(candidate, candidate_version, legacy_version, original_image, targets, named_control)
+        status, results = self.control("restart", "all")
+        report(f"legacy restart all (exit {status})", results)
+
+        # Assert
+        self.check_restart_selection("legacy", results, originals)
+        require(status == 1 and all(row.get("errorCode") == "WRAPPER_RESTART_UNAVAILABLE" and
+                                    "start a fresh OMP session" in row.get("error", "") for row in results),
+                f"expected migration refusal for both legacy targets (exit {status})")
+        require(self.detect_install("default", targets, legacy_version, candidate_version, original_image),
+                "migration refusal closed or changed an original target")
+        report("upgrade migration required", [row["error"] for row in results])
+        self.check_named_control("legacy", named_control, legacy_version, candidate_version, original_image)
+
+        for session in (*targets, named_control):
+            self.exit_terminal(session.terminal)
+
+    def check_restart_selection(self, prefix, results, originals):
         require(len(results) == 2 and {row.get("instanceId") for row in results} == originals.keys(),
                 f"{prefix} restart all did not select exactly its two targets")
-        migration = upgrade and status != 0 and all(
-            row.get("errorCode") == "WRAPPER_RESTART_UNAVAILABLE" and
-            "start a fresh OMP session" in row.get("error", "") for row in results)
-        if migration:
-            require(self.detect_install("default", targets, initial_version, installed_version, old_image),
-                    "migration refusal closed or changed an original target")
-            report("upgrade migration required", [row["error"] for row in results])
-        else:
-            require(status == 0, f"{prefix} restart all failed (exit {status})")
-            replacements = self.live("default")
-            fresh_ids = {data["instanceId"] for data in replacements}
-            require(len(replacements) == len(fresh_ids) == 2 and not fresh_ids.intersection(originals),
-                    f"{prefix} expected exactly two fresh live launch IDs: {replacements}")
-            for result in results:
-                original_id = result["instanceId"]
-                session, terminal, original = originals[original_id]
-                require(result["status"] == "restarted", f"{prefix} restart not confirmed: {result}")
-                replacement = result["data"]
-                restart = replacement.get("lastRestart") or {}
-                require(replacement.get("instanceId") in fresh_ids and
-                        restart.get("previousInstanceId") == original_id and restart.get("operationId") and
-                        replacement.get("scope") == original.get("scope"),
-                        f"{prefix} replacement not correlated to {original_id}: {replacement}")
-                live = next(data for data in replacements if data["instanceId"] == replacement["instanceId"])
-                require(live.get("lastRestart") == restart, f"{prefix} live correlation disappeared: {live}")
-                self.observe(f"{prefix} batch replacement", session, live)
-                self.check_native(live, terminal, installed_version, installed_version, image(self.installed))
-                fresh_ids.remove(live["instanceId"])
 
+    def check_replacements(self, prefix, results, originals, installed_version):
+        replacements = self.live("default")
+        fresh_ids = {data["instanceId"] for data in replacements}
+        require(len(replacements) == len(fresh_ids) == 2 and not fresh_ids.intersection(originals),
+                f"{prefix} expected exactly two fresh live launch IDs: {replacements}")
+
+        for result in results:
+            original_id = result["instanceId"]
+            original = originals[original_id]
+            require(result["status"] == "restarted", f"{prefix} restart not confirmed: {result}")
+            replacement = result["data"]
+            restart = replacement.get("lastRestart") or {}
+            require(replacement.get("instanceId") in fresh_ids and
+                    restart.get("previousInstanceId") == original_id and restart.get("operationId") and
+                    replacement.get("scope") == original.registration.get("scope"),
+                    f"{prefix} replacement not correlated to {original_id}: {replacement}")
+            live = next(data for data in replacements if data["instanceId"] == replacement["instanceId"])
+            require(live.get("lastRestart") == restart, f"{prefix} live correlation disappeared: {live}")
+            self.observe(f"{prefix} batch replacement", original.conversation, live)
+            self.check_native(live, original.terminal, installed_version, installed_version, image(self.installed))
+            fresh_ids.remove(live["instanceId"])
+
+    def check_named_control(self, prefix, control, running_version, installed_version, running_image):
         named = self.live(PROFILE)
+        before = control.registration
         identity = ("instanceId", "sessionId", "sessionFile", "pid", "cwd", "scope", "lastRestart")
-        require(len(named) == 1 and all(named[0].get(key) == control_before.get(key) for key in identity),
-                f"{prefix} named control changed: before {control_before}, after {named}")
-        self.check_native(named[0], control_terminal, initial_version, installed_version, old_image)
-        self.observe(f"{prefix} unchanged named control", control, named[0])
-        for terminal in terminals:
-            self.exit_terminal(terminal)
-        if not upgrade:
-            missing = self.transcript(model=f"{PROVIDER}/missing")
-            terminal, _ = self.open("unavailable saved model (fallback)", missing, "-r", initial_version,
-                                    model=FALLBACK)
-            self.exit_terminal(terminal)
+        require(len(named) == 1 and all(named[0].get(key) == before.get(key) for key in identity),
+                f"{prefix} named control changed: before {before}, after {named}")
+        self.check_native(named[0], control.terminal, running_version, installed_version, running_image)
+        self.observe(f"{prefix} unchanged named control", control.conversation, named[0])
 
     def detect_install(self, profile, originals, running, installed, running_image):
         rows = self.live(profile)
         by_id = {data["instanceId"]: data for data in rows}
-        if set(by_id) != {data["instanceId"] for _, data in originals}:
+        if set(by_id) != {session.registration["instanceId"] for session in originals}:
             return None
-        for terminal, before in originals:
+
+        for session in originals:
+            before = session.registration
+            terminal = session.terminal
             data = by_id[before["instanceId"]]
             if (data.get("native") or {}).get("installedVersion") != installed:
                 return None
@@ -464,7 +550,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--omp", required=True, type=executable)
     parser.add_argument("--ompi", required=True, type=executable)
-    parser.add_argument("--previous", type=executable)
+    upgrade = parser.add_mutually_exclusive_group()
+    upgrade.add_argument("--previous", type=executable, help="Supported predecessor; restart must succeed")
+    upgrade.add_argument("--legacy-previous", type=executable,
+                         help="Upgrade-aware launcher without wrapper restart; migration must be refused")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, stop)
@@ -474,7 +563,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="ompi-restart-", dir="/tmp") as directory:
             smoke = Smoke(Path(directory), args.omp)
             try:
-                smoke.run(args.ompi, args.previous)
+                smoke.run(args.ompi, args.previous, args.legacy_previous)
             except (Failure, OSError, ValueError, KeyError, KeyboardInterrupt):
                 smoke.diagnostics()
                 raise

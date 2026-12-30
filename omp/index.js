@@ -9,11 +9,11 @@ import {
   clearRestartObservation,
   recordReplacementOnline,
   recordReplacementSessionMismatch,
-  recordRestartAccepted,
   recordRestartShutdownRejected,
   recordRestartShutdownRequested,
   recordRestartSuppressed,
 } from "../linux/restart-diagnostics.js"
+import { recordRestartAccepted } from "../linux/restart-exit.js"
 import { captureRestoreSnapshot } from "../linux/restore.js"
 import { createTransport, readSendContextMetadata } from "../linux/transport.js"
 import { getScope, ProtocolError, PROTOCOL_VERSION } from "../protocol/index.js"

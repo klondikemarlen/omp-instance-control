@@ -3,7 +3,8 @@ import { renameSync, writeFileSync } from "node:fs"
 import { unlink } from "node:fs/promises"
 import path from "node:path"
 
-import { ensurePrivateDirectory, readPrivateJson, writePrivateJson } from "../linux/transport.js"
+import { readPrivateJson } from "../linux/private-files.js"
+import { ensurePrivateDirectory, writePrivateJson } from "../linux/transport.js"
 import { ProtocolError, PROTOCOL_VERSION, validateInstanceId } from "../protocol/index.js"
 
 const LAUNCHER_IDENTITY_ERROR = "Launcher identity does not match this OMP process."

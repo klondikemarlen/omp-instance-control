@@ -12,7 +12,7 @@ export async function createRestartDirectoryFixture({
   root: fixtureRoot,
   sendMessages = [],
   lastRestart = null,
-  failRefresh = false,
+  getSessionId = () => "cwd-session",
   withInstalledWrapper = false,
   ompVersion,
   supportsInstalledWrapperSelection,
@@ -84,19 +84,12 @@ export async function createRestartDirectoryFixture({
   const notifications = []
   const shutdownRequested = Promise.withResolvers()
   let shutdowns = 0
-  let sessionIdReads = 0
   const ctx = {
     agent: { kind: "main" },
     mode: "tui",
     cwd,
     sessionManager: {
-      getSessionId() {
-        sessionIdReads += 1
-        if (failRefresh && sessionIdReads === 2) {
-          throw new Error("Initial record unavailable")
-        }
-        return "cwd-session"
-      },
+      getSessionId,
       getSessionFile: () => sessionFile,
     },
     ui: {

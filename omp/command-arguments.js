@@ -2,8 +2,26 @@ import { parseArgs } from "node:util"
 
 import { normalizePRResumeURL } from "../linux/pr-resume.js"
 import { validateRestoreName } from "../linux/restore.js"
-import { PAIRING_HELP, parsePairingArguments } from "./group.js"
 import { RESUME_HELP } from "./pr-resume.js"
+
+export const PAIRING_HELP = {
+  identity: [
+    "Usage: /ompi identity [--profile NAME]",
+    "Show this profile's identity or save a public connection card.",
+  ],
+  join: [
+    "Usage: /ompi join WORDS|PATH [--profile NAME]",
+    "Quote a card path that contains spaces. Words find only a pending connection.",
+  ],
+  leave: [
+    "Usage: /ompi leave [--profile NAME]",
+    "Withdraw this profile permanently without closing its local sessions.",
+  ],
+  revoke: [
+    "Usage: /ompi revoke WORDS [--profile NAME]",
+    "Permanently withdraw a member as group administrator.",
+  ],
+}
 
 export const COMMAND = "ompi"
 export const ACTION_COMPLETIONS = [
@@ -322,10 +340,49 @@ export function parseOmpiArguments(args) {
   return { action, values: parsed.values, present }
 }
 
+function parsePairingArguments(args) {
+  const first = /^\s*(\S+)/.exec(args)
+  const operation = first?.[1]
+  if (!Object.hasOwn(PAIRING_HELP, operation)) return undefined
+
+  // Quotes delimit a single argument. Everything inside is literal, not shell syntax.
+  const tokens = []
+  let remaining = args.slice(first[0].length).trimStart()
+  while (remaining) {
+    const word = /^(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/.exec(remaining)
+    if (!word) throw new Error(PAIRING_HELP[operation][0])
+
+    tokens.push(word[1] ?? word[2] ?? word[3])
+    remaining = remaining.slice(word[0].length).trimStart()
+  }
+
+  const { values, positionals } = parseArgs({
+    args: tokens,
+    options: {
+      profile: { type: "string" },
+      help: { type: "boolean", short: "h" },
+    },
+    allowPositionals: true,
+  })
+  if (values.help) return { action: "help", helpTarget: operation }
+
+  const needsOperand = operation === "join" || operation === "revoke"
+  if (positionals.length !== Number(needsOperand) || (needsOperand && !positionals[0])) {
+    throw new Error(PAIRING_HELP[operation][0])
+  }
+  return { action: "pair", operation, target: positionals[0], values }
+}
+
 function parseSendArguments(args) {
   const tokens = args.matchAll(/\S+/g)
   const verb = tokens.next().value?.[0]
-  const values = { profile: undefined, json: false, delivery: SEND_ACTIONS.get(verb) }
+  const delivery = SEND_ACTIONS.get(verb)
+  const values = {
+    profile: undefined,
+    json: false,
+    delivery,
+  }
+
   for (const token of tokens) {
     const word = token[0]
     if (word === "--json") {

@@ -62,215 +62,513 @@ function complete(words, cwd) {
   return result.stdout.trim().split("\n").filter(Boolean)
 }
 
-for (const { condition, words, expected } of [
-  {
-    condition: "a list query flag is requested",
-    words: ["ompi", "control", "list", "--q"],
-    expected: ["--query"],
-  },
-  {
-    condition: "a list query expression has been supplied",
-    words: ["ompi", "control", "list", "--query", "length(@)", "--"],
-    expected: ["--profile", "--json"],
-  },
-  {
-    condition: "the resume action is typed",
-    words: ["ompi", "control", "resu"],
-    expected: ["resume"],
-  },
-  {
-    condition: "help is requested for resume",
-    words: ["ompi", "control", "help", "resu"],
-    expected: ["resume"],
-  },
-  {
-    condition: "a PR URL is supplied",
-    words: ["ompi", "control", "resume", "https://github.com/org/repo/pull/1", "--"],
-    expected: ["--profile"],
-  },
-  {
-    condition: "a native session ID prefix is supplied",
-    words: ["ompi", "control", "resume", "019abcde", "--"],
-    expected: ["--profile"],
-  },
-  {
-    condition: "restart needs a target",
-    words: ["ompi", "control", "restart", ""],
-    expected: ["all", defaultRestartId],
-  },
-  {
-    condition: "restart needs a target in a selected profile",
-    words: ["ompi", "control", "restart", "--profile", "work", ""],
-    expected: ["all", workRestartId, workRunningId],
-  },
-  {
-    condition: "all restart targets are selected",
-    words: ["ompi", "control", "restart", "all", ""],
-    expected: ["now"],
-  },
-  {
-    condition: "an instance prefix is followed by a partial now",
-    words: ["ompi", "control", "restart", "a1", "n"],
-    expected: ["now"],
-  },
-  {
-    condition: "the trailing now is complete",
-    words: ["ompi", "control", "restart", "all", "now", ""],
-    expected: [],
-  },
-  {
-    condition: "a JSON option has already been consumed",
-    words: ["ompi", "control", "restart", "all", "--json=true", "--"],
-    expected: ["--profile"],
-  },
-  {
-    condition: "a profile value equals the all target word",
-    words: ["ompi", "control", "restart", "--profile", "all", "a"],
-    expected: ["all"],
-  },
-  {
-    condition: "a profile value is pending",
-    words: ["ompi", "control", "restart", "all", "--profile", "--j"],
-    expected: [],
-  },
-  {
-    condition: "a profile was supplied inline",
-    words: ["ompi", "control", "restart", "all", "--profile=work", "--"],
-    expected: ["--json"],
-  },
-  {
-    condition: "the end-of-options delimiter is complete",
-    words: ["ompi", "control", "restart", "all", "--", "--n"],
-    expected: [],
-  },
-  {
-    condition: "cleanup is selected",
-    words: ["ompi", "control", "cleanup", "--n"],
-    expected: [],
-  },
-  {
-    condition: "the send verb offers options before the target",
-    words: ["ompi", "control", "send", "--"],
-    expected: ["--json", "--profile"],
-  },
-  {
-    condition: "the steer verb offers options before the target",
-    words: ["ompi", "control", "steer", "--"],
-    expected: ["--json", "--profile"],
-  },
-  {
-    condition: "a send target is needed in a selected profile",
-    words: ["ompi", "control", "send", "--profile=work", "b2"],
-    expected: [workRunningId],
-  },
-  {
-    condition: "a steer target is needed in a selected profile",
-    words: ["ompi", "control", "steer", "--profile", "work", "b2"],
-    expected: [workRunningId],
-  },
-  {
-    condition: "a steer target is complete and its message starts with an option",
-    words: ["ompi", "control", "steer", "a".repeat(32), "--"],
-    expected: [],
-  },
-  {
-    condition: "a send target is complete and its message starts with an option",
-    words: ["ompi", "control", "send", "a".repeat(32), "--"],
-    expected: [],
-  },
-  {
-    condition: "a send profile value is pending",
-    words: ["ompi", "control", "send", "--profile", "--"],
-    expected: [],
-  },
-  {
-    condition: "the retired work command prefix is typed",
-    words: ["ompi", "control", "wo"],
-    expected: [],
-  },
-  {
-    condition: "help is requested for the retired work command prefix",
-    words: ["ompi", "control", "help", "wo"],
-    expected: [],
-  },
-  {
-    condition: "the retired work command is entered",
-    words: ["ompi", "control", "work", ""],
-    expected: [],
-  },
-  {
-    condition: "a checkpoint operation is selected",
-    words: ["ompi", "control", "restore", "checkpoint", "--"],
-    expected: ["--profile"],
-  },
-  {
-    condition: "recovery listing already consumes JSON",
-    words: ["ompi", "control", "restore", "list", "--json", "--"],
-    expected: ["--from", "--profile"],
-  },
-  {
-    condition: "a recovery operation is complete",
-    words: ["ompi", "control", "restore", "checkpoint", ""],
-    expected: [],
-  },
-  {
-    condition: "a pending join fingerprint is typed",
-    words: ["ompi", "control", "join", "forest-"],
-    expected: [defaultPendingWords],
-  },
-  {
-    condition: "a pending join fingerprint is typed for another profile",
-    words: ["ompi", "control", "join", "--profile=work", "forest-"],
-    expected: [workPendingWords],
-  },
-  {
-    condition: "an unknown join fingerprint is typed",
-    words: ["ompi", "control", "join", "unrecognized-fingerprint"],
-    expected: [],
-  },
-  {
-    condition: "a revoke fingerprint is typed for another profile",
-    words: ["ompi", "control", "revoke", "--profile", "work", "forest-"],
-    expected: [workMemberWords],
-  },
-  {
-    condition: "a membership profile value is pending",
-    words: ["ompi", "control", "join", "--profile", "forest-"],
-    expected: [],
-  },
-  {
-    condition: "a revoke fingerprint is complete",
-    words: ["ompi", "control", "revoke", workMemberWords, ""],
-    expected: [],
-  },
-]) {
+test("when typing a list query flag, completion offers --query", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "list", "--q"]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, ["--query"])
+})
+
+test(
+  "when list already has a query expression, completion offers only JSON and profile options",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "list", "--query", "length(@)", "--"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates.toSorted(), ["--json", "--profile"])
+  }
+)
+
+test("when typing a control action prefix, resume is offered", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "resu"]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, ["resume"])
+})
+
+test("when typing a control help topic prefix, resume is offered", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "help", "resu"]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, ["resume"])
+})
+
+for (const target of ["https://github.com/org/repo/pull/1", "019abcde"]) {
   test(
-    `when ${condition}, completion offers only valid next choices`,
+    `when resume has target ${target}, completion offers only --profile`,
     { skip: !bashAvailable },
     () => {
       // Arrange
-      const input = words
+      const words = ["ompi", "control", "resume", target, "--"]
 
       // Act
-      const candidates = complete(input)
+      const candidates = complete(words)
 
       // Assert
-      assert.deepEqual(candidates.toSorted(), expected.toSorted())
+      assert.deepEqual(candidates, ["--profile"])
     }
   )
 }
 
-for (const action of ["identity", "join", "leave", "revoke"]) {
+test(
+  "when restart needs a target, completion offers all and the default profile's instance",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", ""]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates.toSorted(), ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "all"])
+  }
+)
+
+test(
+  "when restart selects the work profile, completion offers all and only that profile's instances",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "--profile", "work", ""]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates.toSorted(), [
+      "all",
+      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "b2c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    ])
+  }
+)
+
+test("when restart targets all instances, completion offers now", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "restart", "all", ""]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, ["now"])
+})
+
+test(
+  "when a restart instance prefix is followed by n, completion finishes now",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "a1", "n"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["now"])
+  }
+)
+
+test("when restart ends in now, no further targets are offered", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "restart", "all", "now", ""]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, [])
+})
+
+test(
+  "when restart already has --json=true, completion offers only --profile",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "all", "--json=true", "--"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["--profile"])
+  }
+)
+
+test(
+  "when a restart profile is named all, completion still offers all as a target",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "--profile", "all", "a"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["all"])
+  }
+)
+
+test(
+  "when restart is waiting for a profile name, completion offers no options",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "all", "--profile", "--j"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when restart already has --profile=work, completion offers only --json",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "all", "--profile=work", "--"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["--json"])
+  }
+)
+
+test(
+  "when restart passes the end-of-options delimiter, completion offers no options",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restart", "all", "--", "--n"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test("when typing --n for cleanup, no options are offered", { skip: !bashAvailable }, () => {
+  // Arrange
+  const words = ["ompi", "control", "cleanup", "--n"]
+
+  // Act
+  const candidates = complete(words)
+
+  // Assert
+  assert.deepEqual(candidates, [])
+})
+
+for (const action of ["send", "steer"]) {
   test(
-    `when typing ${action}, completion includes it in control and help`,
+    `when typing ${action} options before the target, completion offers JSON and profile options`,
     { skip: !bashAvailable },
     () => {
       // Arrange
-      const prefix = action.slice(0, -1)
+      const words = ["ompi", "control", action, "--"]
 
-      // Act and Assert
-      assert.deepEqual(complete(["ompi", "control", prefix]), [action])
-      assert.deepEqual(complete(["ompi", "control", "help", prefix]), [action])
+      // Act
+      const candidates = complete(words)
+
+      // Assert
+      assert.deepEqual(candidates.toSorted(), ["--json", "--profile"])
+    }
+  )
+
+  test(
+    `when ${action} message text starts with --, completion offers no options`,
+    { skip: !bashAvailable },
+    () => {
+      // Arrange
+      const words = ["ompi", "control", action, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--"]
+
+      // Act
+      const candidates = complete(words)
+
+      // Assert
+      assert.deepEqual(candidates, [])
+    }
+  )
+}
+
+test(
+  "when send selects a profile inline, completion offers only its matching running instance",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "send", "--profile=work", "b2"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["b2c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"])
+  }
+)
+
+test(
+  "when steer selects a profile with a separate argument, completion offers only its matching running instance",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "steer", "--profile", "work", "b2"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["b2c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"])
+  }
+)
+
+test(
+  "when send is waiting for a profile name, completion offers no options",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "send", "--profile", "--"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when typing the retired work action prefix, completion offers no actions",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "wo"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when typing the retired work prefix as a help topic, completion offers no topics",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "help", "wo"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when the retired work action is entered, completion offers no arguments",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "work", ""]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when typing an option for restore checkpoint, completion offers only --profile",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restore", "checkpoint", "--"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["--profile"])
+  }
+)
+
+test(
+  "when restore list already has --json, completion offers only --from and --profile",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restore", "list", "--json", "--"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates.toSorted(), ["--from", "--profile"])
+  }
+)
+
+test(
+  "when restore checkpoint is entered, completion offers no positional arguments",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "restore", "checkpoint", ""]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when typing a join fingerprint prefix, completion offers the matching pending fingerprint",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "join", "forest-"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["forest-silver-ocean-stone-breeze"])
+  }
+)
+
+test(
+  "when join selects the work profile, completion offers only its matching pending fingerprint",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "join", "--profile=work", "forest-"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["forest-silver-ember-stone-breeze"])
+  }
+)
+
+test(
+  "when typing an unknown join fingerprint, completion offers no fingerprints",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "join", "unrecognized-fingerprint"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when revoke selects the work profile, completion offers its matching member fingerprint",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "revoke", "--profile", "work", "forest-"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, ["forest-silver-meadow-stone-breeze"])
+  }
+)
+
+test(
+  "when join is waiting for a profile name, completion offers no fingerprints",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "join", "--profile", "forest-"]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+test(
+  "when revoke already has a fingerprint, completion offers no more fingerprints",
+  { skip: !bashAvailable },
+  () => {
+    // Arrange
+    const words = ["ompi", "control", "revoke", "forest-silver-meadow-stone-breeze", ""]
+
+    // Act
+    const candidates = complete(words)
+
+    // Assert
+    assert.deepEqual(candidates, [])
+  }
+)
+
+for (const action of ["identity", "join", "leave", "revoke"]) {
+  test(
+    `when typing a control action prefix for ${action}, completion offers the action`,
+    { skip: !bashAvailable },
+    () => {
+      // Arrange
+      const words = ["ompi", "control", action.slice(0, -1)]
+
+      // Act
+      const candidates = complete(words)
+
+      // Assert
+      assert.deepEqual(candidates, [action])
+    }
+  )
+
+  test(
+    `when typing a help topic prefix for ${action}, completion offers the topic`,
+    { skip: !bashAvailable },
+    () => {
+      // Arrange
+      const words = ["ompi", "control", "help", action.slice(0, -1)]
+
+      // Act
+      const candidates = complete(words)
+
+      // Assert
+      assert.deepEqual(candidates, [action])
     }
   )
 
@@ -281,8 +579,11 @@ for (const action of ["identity", "join", "leave", "revoke"]) {
       // Arrange
       const words = ["ompi", "control", action, "--"]
 
-      // Act and Assert
-      assert.deepEqual(complete(words).toSorted(), ["--help", "--profile"])
+      // Act
+      const candidates = complete(words)
+
+      // Assert
+      assert.deepEqual(candidates.toSorted(), ["--help", "--profile"])
     }
   )
 }
@@ -295,14 +596,33 @@ test(
     const directory = mkdtempSync(join(tmpdir(), "ompi-completion-"))
     t.after(() => rmSync(directory, { recursive: true }))
     writeFileSync(join(directory, "forest card.ompi"), "")
+    const words = ["ompi", "control", "join", "forest"]
 
-    // Act and Assert
-    assert.deepEqual(complete(["ompi", "control", "join", "forest"], directory).toSorted(), [
+    // Act
+    const candidates = complete(words, directory)
+
+    // Assert
+    assert.deepEqual(candidates.toSorted(), [
       "forest card.ompi",
-      defaultPendingWords,
+      "forest-silver-ocean-stone-breeze",
     ])
-    assert.deepEqual(complete(["ompi", "control", "join", "./forest"], directory), [
-      "./forest card.ompi",
-    ])
+  }
+)
+
+test(
+  "when a join card prefix starts with ./, completion offers only the relative path",
+  { skip: !bashAvailable },
+  (t) => {
+    // Arrange
+    const directory = mkdtempSync(join(tmpdir(), "ompi-completion-"))
+    t.after(() => rmSync(directory, { recursive: true }))
+    writeFileSync(join(directory, "forest card.ompi"), "")
+    const words = ["ompi", "control", "join", "./forest"]
+
+    // Act
+    const candidates = complete(words, directory)
+
+    // Assert
+    assert.deepEqual(candidates, ["./forest card.ompi"])
   }
 )

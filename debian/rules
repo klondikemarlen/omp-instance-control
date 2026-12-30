@@ -38,6 +38,9 @@ override_dh_auto_install:
 	install -D -m 0644 omp/command.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command.js
 	install -D -m 0644 omp/command-arguments.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command-arguments.js
 	install -D -m 0644 omp/group.js debian/omp-instance-control/usr/share/omp-instance-control/omp/group.js
+	install -D -m 0644 omp/create-group-completions.js debian/omp-instance-control/usr/share/omp-instance-control/omp/create-group-completions.js
+	install -D -m 0644 omp/group-native.js debian/omp-instance-control/usr/share/omp-instance-control/omp/group-native.js
+	install -D -m 0644 omp/run-group-pairing.js debian/omp-instance-control/usr/share/omp-instance-control/omp/run-group-pairing.js
 	install -D -m 0644 omp/emergency-restart.js debian/omp-instance-control/usr/share/omp-instance-control/omp/emergency-restart.js
 	install -D -m 0644 omp/fresh-launch.js debian/omp-instance-control/usr/share/omp-instance-control/omp/fresh-launch.js
 	install -D -m 0644 omp/peer-message.js debian/omp-instance-control/usr/share/omp-instance-control/omp/peer-message.js
@@ -51,6 +54,9 @@ override_dh_auto_install:
 	install -D -m 0644 cli/restart-wait.js debian/omp-instance-control/usr/share/omp-instance-control/cli/restart-wait.js
 	install -D -m 0644 linux/native-updates.js debian/omp-instance-control/usr/share/omp-instance-control/linux/native-updates.js
 	install -D -m 0644 linux/restart-diagnostics.js debian/omp-instance-control/usr/share/omp-instance-control/linux/restart-diagnostics.js
+	install -D -m 0644 linux/private-files.js debian/omp-instance-control/usr/share/omp-instance-control/linux/private-files.js
+	install -D -m 0644 linux/restart-exit.js debian/omp-instance-control/usr/share/omp-instance-control/linux/restart-exit.js
+	install -D -m 0644 linux/restart-markers.js debian/omp-instance-control/usr/share/omp-instance-control/linux/restart-markers.js
 	install -D -m 0644 linux/transport.js debian/omp-instance-control/usr/share/omp-instance-control/linux/transport.js
 	install -D -m 0644 linux/usage.js debian/omp-instance-control/usr/share/omp-instance-control/linux/usage.js
 	install -D -m 0644 linux/profiles.js debian/omp-instance-control/usr/share/omp-instance-control/linux/profiles.js
