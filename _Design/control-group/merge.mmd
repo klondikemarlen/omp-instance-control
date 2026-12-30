@@ -10,23 +10,28 @@ config:
 ---
 flowchart TB
     subgraph before["BEFORE   /   Separate control groups"]
-        desktop["Desktop · account A<br/>Work profile · 8 sessions"]
-        laptop["Laptop · account B<br/>Test profile · 3 sessions"]
+        desktop["A's group · A's home<br/>Complete roster at revision A"]
+        laptop["B's group · B's home<br/>Complete roster at revision B"]
     end
     desktop --> review
     laptop --> review
-    review["Both sides approve the same membership"]
-    review --> after
-    subgraph after["AFTER   /   One private control group"]
-        group["11 sessions · one roster<br/>Control from either profile"]
-        group --- a["Desktop · account A<br/>Work profile · 8 sessions"]
-        group --- b["Laptop · account B<br/>Test profile · 3 sessions"]
+    review["A and B approve the same union<br/>including offline members"]
+    review --> prepared["B's home prepares and freezes"]
+    prepared --> decision["A's home records the decision"]
+    decision -->|Commit| group
+    decision -->|Abort| unchanged["Both groups remain unchanged"]
+    prepared -.-> recovery["No decision known yet?<br/>Recover through the pinned homes"]
+    recovery -.-> decision
+    subgraph after["AFTER COMMIT   /   One private control group"]
+        group["One roster · A's profile service is home<br/>A's account remains administrator"]
+        group --- a["A's former group members"]
+        group --- b["B's former group members"]
     end
     classDef member fill:#ffffff,stroke:#64748b,color:#172a42
     classDef decision fill:#203856,stroke:#203856,color:#ffffff
     classDef joined fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
-    class desktop,laptop,a,b member
-    class review decision
+    class desktop,laptop,a,b,unchanged,recovery member
+    class review,prepared,decision decision
     class group joined
     style before fill:#f3f6fa,stroke:#b5c2d3,color:#203856
     style after fill:#f1fbf8,stroke:#81bfae,color:#075e52

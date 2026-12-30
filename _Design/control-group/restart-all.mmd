@@ -15,9 +15,9 @@ flowchart TB
     b["Laptop · 3 targets<br/>Settle and resume"]
     c["Workstation offline<br/>Target count unknown"]
     proof["Home observes new live IDs<br/>Match each original launch and operation"]
-    verified["11 verified restarts"]
+    verified["Example · 11 verified restarts"]
     missing["1 unreachable member<br/>No queued restart"]
-    result["Incomplete batch<br/>Visible after the caller restarts"]
+    result["Incomplete coverage<br/>Reported even if the caller restarts"]
     start --> batch
     batch --> a & b & c
     a & b --> proof
