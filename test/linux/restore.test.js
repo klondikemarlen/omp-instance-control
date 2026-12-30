@@ -4,18 +4,21 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import test from "node:test"
 
+import { getScope } from "../../protocol/index.js"
+
 import {
   assertRestoreOwnersNotLive,
   getCurrentAgentOwner,
   listSavedSessions,
+  readRestoreSnapshot,
   saveRestoreName,
   validateRestoreName,
   writeRestoreSnapshot,
 } from "../../linux/restore.js"
-import { getScope } from "../../protocol/index.js"
 
-async function createFixture() {
+async function createFixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "ic-restore-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
   const cwd = path.join(root, "worktree")
   const sessionFile = path.join(root, "session.jsonl")
   await mkdir(cwd)
@@ -29,15 +32,7 @@ async function createFixture() {
     },
   })
 
-  return {
-    root,
-    cwd,
-    sessionFile,
-    scope,
-    async close() {
-      await rm(root, { recursive: true, force: true })
-    },
-  }
+  return { root, cwd, sessionFile, scope }
 }
 
 function createSnapshot(fixture, restoreId, sessionId, sessionFile = fixture.sessionFile) {
@@ -68,72 +63,79 @@ function createSnapshot(fixture, restoreId, sessionId, sessionFile = fixture.ses
   }
 }
 
-test("when a restore name already exists, saving another session never retargets it", async () => {
-  const fixture = await createFixture()
-  try {
-    const first = createSnapshot(fixture, "1".repeat(32), "first-session")
-    const second = createSnapshot(fixture, "2".repeat(32), "second-session")
-    await writeRestoreSnapshot(fixture.scope, first)
-    await writeRestoreSnapshot(fixture.scope, second)
+test("when a restore name already exists, saving another session never retargets it", async (t) => {
+  // Arrange
+  const fixture = await createFixture(t)
+  const first = createSnapshot(fixture, "1".repeat(32), "first-session")
+  const second = createSnapshot(fixture, "2".repeat(32), "second-session")
+  await writeRestoreSnapshot(fixture.scope, first)
+  await writeRestoreSnapshot(fixture.scope, second)
+  await saveRestoreName(fixture.scope, "work", first.restoreId)
 
-    await saveRestoreName(fixture.scope, "work", first.restoreId)
-    await assert.rejects(
-      saveRestoreName(fixture.scope, "work", second.restoreId),
-      /already exists and cannot be overwritten/
-    )
-
-    const saved = await listSavedSessions(fixture.scope)
-    assert.equal(saved.length, 1)
-    assert.equal(saved[0].name, "work")
-    assert.equal(saved[0].session.restoreId, first.restoreId)
-    assert.equal(saved[0].session.sessionId, "first-session")
-  } finally {
-    await fixture.close()
-  }
+  // Act / Assert
+  await assert.rejects(
+    saveRestoreName(fixture.scope, "work", second.restoreId),
+    /already exists and cannot be overwritten/
+  )
+  const saved = await listSavedSessions(fixture.scope)
+  assert.deepEqual(saved, [{ name: "work", restoreId: first.restoreId, session: first }])
 })
 
-test("when resume arguments contain NUL, snapshot persistence refuses them", async () => {
-  const fixture = await createFixture()
-  try {
-    const snapshot = createSnapshot(fixture, "5".repeat(32), "unsafe-arguments")
-    snapshot.resumeArgs = ["--system-prompt", "bad\u0000argument"]
+test("when resume arguments contain NUL, snapshot persistence refuses them", async (t) => {
+  // Arrange
+  const fixture = await createFixture(t)
+  const snapshot = createSnapshot(fixture, "5".repeat(32), "unsafe-arguments")
+  snapshot.resumeArgs = ["--system-prompt", "bad\u0000argument"]
 
-    await assert.rejects(
-      writeRestoreSnapshot(fixture.scope, snapshot),
-      /resume arguments are missing or unsafe/
-    )
-  } finally {
-    await fixture.close()
-  }
+  // Act / Assert
+  await assert.rejects(
+    writeRestoreSnapshot(fixture.scope, snapshot),
+    /resume arguments are missing or unsafe/
+  )
+  assert.equal(await readRestoreSnapshot(fixture.scope, snapshot.restoreId), null)
 })
 
-test("when one saved session file disappears, other names remain listable and its save is refused", async () => {
-  const fixture = await createFixture()
-  try {
-    const healthy = createSnapshot(fixture, "3".repeat(32), "healthy-session")
-    const missingFile = path.join(fixture.root, "to-be-removed.jsonl")
-    await writeFile(missingFile, "persisted session\n", { mode: 0o600 })
-    const stale = createSnapshot(fixture, "4".repeat(32), "stale-session", missingFile)
-    await writeRestoreSnapshot(fixture.scope, healthy)
-    await writeRestoreSnapshot(fixture.scope, stale)
-    await saveRestoreName(fixture.scope, "healthy", healthy.restoreId)
-    await saveRestoreName(fixture.scope, "stale", stale.restoreId)
-    await rm(missingFile)
+test("when a saved file disappears, the list distinguishes its name from healthy sessions", async (t) => {
+  // Arrange
+  const fixture = await createFixture(t)
+  const healthy = createSnapshot(fixture, "3".repeat(32), "healthy-session")
+  const missingFile = path.join(fixture.root, "to-be-removed.jsonl")
+  await writeFile(missingFile, "persisted session\n", { mode: 0o600 })
+  const stale = createSnapshot(fixture, "4".repeat(32), "stale-session", missingFile)
+  await writeRestoreSnapshot(fixture.scope, healthy)
+  await writeRestoreSnapshot(fixture.scope, stale)
+  await saveRestoreName(fixture.scope, "healthy", healthy.restoreId)
+  await saveRestoreName(fixture.scope, "stale", stale.restoreId)
+  await rm(missingFile)
 
-    const saved = await listSavedSessions(fixture.scope)
-    assert.deepEqual(
-      saved.map((entry) => entry.name),
-      ["healthy", "stale"]
-    )
-    await assert.rejects(
-      saveRestoreName(fixture.scope, "another-name", stale.restoreId),
-      /session file is unavailable/
-    )
-  } finally {
-    await fixture.close()
-  }
+  // Act
+  const saved = await listSavedSessions(fixture.scope)
+
+  // Assert
+  assert.equal(saved.length, 2)
+  assert.deepEqual(saved[0], { name: "healthy", restoreId: healthy.restoreId, session: healthy })
+  assert.equal(saved[1].name, "stale")
+  assert.equal(saved[1].restoreId, stale.restoreId)
+  assert.match(saved[1].unavailable, /session file is unavailable/)
 })
+
+test("when a saved file disappears, saving its session under another name is refused", async (t) => {
+  // Arrange
+  const fixture = await createFixture(t)
+  const stale = createSnapshot(fixture, "4".repeat(32), "stale-session")
+  await writeRestoreSnapshot(fixture.scope, stale)
+  await saveRestoreName(fixture.scope, "stale", stale.restoreId)
+  await rm(fixture.sessionFile)
+
+  // Act / Assert
+  await assert.rejects(
+    saveRestoreName(fixture.scope, "another-name", stale.restoreId),
+    /session file is unavailable/
+  )
+})
+
 test("when the launcher is gone but its OMP agent remains alive, named restore is refused", async () => {
+  // Arrange
   const stoppedLauncher = {
     bootId: "00000000-0000-0000-0000-000000000000",
     pid: 999999,
@@ -141,15 +143,38 @@ test("when the launcher is gone but its OMP agent remains alive, named restore i
   }
   const liveAgent = await getCurrentAgentOwner()
 
+  // Act / Assert
   await assert.rejects(
     assertRestoreOwnersNotLive(stoppedLauncher, liveAgent),
     /OMP agent that owns this saved session is still running/
   )
 })
 
-test("when restore names use reserved or unsafe syntax, validation refuses them", () => {
-  for (const name of ["save", "../work", "-work", "", "a".repeat(65)]) {
-    assert.throws(() => validateRestoreName(name))
+test("when a restore name contains safe punctuation, validation preserves it", () => {
+  // Arrange
+  const name = "work.session-1"
+
+  // Act
+  const validated = validateRestoreName(name)
+
+  // Assert
+  assert.equal(validated, name)
+})
+
+test("when the restore name is the reserved save command, validation refuses it", () => {
+  // Arrange
+  const name = "save"
+
+  // Act / Assert
+  assert.throws(() => validateRestoreName(name), /'save' is reserved/)
+})
+
+test("when restore names fall outside the permitted syntax, validation refuses them", () => {
+  // Arrange
+  const invalidNames = ["../work", "-work", "", "a".repeat(65)]
+
+  // Act / Assert
+  for (const name of invalidNames) {
+    assert.throws(() => validateRestoreName(name), /Restore names must match/, name)
   }
-  assert.equal(validateRestoreName("work.session-1"), "work.session-1")
 })
