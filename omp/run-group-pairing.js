@@ -65,8 +65,14 @@ async function promptUser(ctx, { kind, text }, signal) {
     return
   }
   if (kind === "confirm") {
+    // OMP clips confirmation lines to the frame. Never hide part of a key or a consent warning.
+    const width = Math.max(1, (process.stdout.columns ?? 80) - 4)
+    const review =
+      message.length > width
+        ? globalThis.Bun.wrapAnsi(message, width, { hard: true, trim: false })
+        : message
     return (
-      (await ctx.ui.confirm("ompi Private Group", message, { signal, initialIndex: 1 })) === true
+      (await ctx.ui.confirm("ompi Private Group", review, { signal, initialIndex: 1 })) === true
     )
   }
   if (kind === "input" || kind === "secret") {
