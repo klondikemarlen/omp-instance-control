@@ -144,6 +144,39 @@ console.log(JSON.stringify({ kind: "waiting", text: "Waiting for peer to join" }
   assert.equal(terminalInput, undefined)
 })
 
+test("when revoking a quoted member, the helper receives literal words and profile", async (t) => {
+  // Arrange
+  const { command, ctx, nativeCalls } = await prepareGroupCommand(t, "")
+
+  // Act
+  await command.handler(`revoke "${peerWords}" --profile 'work'`, ctx)
+
+  // Assert
+  const [call] = await nativeCalls()
+  assert.deepEqual(call.args, ["control", "revoke", "--profile", "work", "--ui", "--", peerWords])
+})
+
+test("when linked members are cached, join suggests no peer operands", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb === "_group-complete") {
+  console.log(JSON.stringify({ linked: true, members: [${JSON.stringify(peerWords)}], targets: [] }))
+}
+`,
+    { managed: true, profile: "work" }
+  )
+  await helper.createGroupState()
+  await helper.refreshCompletions(helper.ctx)
+
+  // Act
+  const candidates = helper.command.getArgumentCompletions("join forest")
+
+  // Assert
+  assert.deepEqual(candidates, [])
+})
+
 test("when linked, live commands and completions use the verified launcher", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(
@@ -180,7 +213,6 @@ switch (verb) {
   // Act and Assert
   await helper.refreshCompletions(ctx)
 
-  assert.deepEqual(command.getArgumentCompletions("join forest"), [])
   assert.deepEqual(
     command.getArgumentCompletions("revoke forest").map((item) => item.value),
     [`revoke ${peerWords}`]

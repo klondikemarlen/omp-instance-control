@@ -347,7 +347,16 @@ function parsePairingArguments(args) {
   const operation = first?.[1]
   if (!Object.hasOwn(PAIRING_HELP, operation)) return undefined
 
-  const tokens = args.slice(first[0].length).match(/\S+/g) ?? []
+  // Quotes delimit a single argument. Everything inside is literal, not shell syntax.
+  const tokens = []
+  let remaining = args.slice(first[0].length).trimStart()
+  while (remaining) {
+    const word = /^(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/.exec(remaining)
+    if (!word) throw new Error(PAIRING_HELP[operation][0])
+
+    tokens.push(word[1] ?? word[2] ?? word[3])
+    remaining = remaining.slice(word[0].length).trimStart()
+  }
 
   const options = { help: { type: "boolean", short: "h" } }
   if (operation !== "identity") {
