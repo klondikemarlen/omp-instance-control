@@ -61,7 +61,7 @@ type request struct {
 	Live                                    Live
 	Record                                  protocol.Record
 	Command                                 protocol.Request
-	Attempt, Code                           string
+	Attempt                                 string
 	Roster                                  Roster
 	Target                                  Peer
 	Digest                                  [32]byte
@@ -154,7 +154,7 @@ func (n *node) handle(caller string, r request) (reply, error) {
 		return reply{}, denied
 	}
 	switch r.Action {
-	case "review", "prepare", "commit", "decision", "abort":
+	case "commit", "decision":
 		return n.pairRequest(caller, r)
 	case "records", "operate":
 		if s.frozen() {

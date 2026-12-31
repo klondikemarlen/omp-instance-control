@@ -19,21 +19,18 @@ import (
 const identityHelp = `Usage: ompi control identity
 
 Show the active profile's fingerprint, public key and private route.
-The group administrator can export a public card to a new file at the prompt
-or redirect stdout to a new path:
-  ompi control identity > my-card.ompi
-A new offer replaces the pending exchange. Transfer the card privately.
 `
 
 const groupHelp = `Usage:
-  ompi control identity > my-card.ompi
-  ompi control join [--profile NAME] WORDS|PATH
+  ompi control identity
+  ompi control join [--profile NAME] USER@HOST
   ompi control leave [--profile NAME]
   ompi control revoke [--profile NAME] WORDS
 
-Transfer a public card privately, check the key on both sides and return the
-reply card. Enter the separate code on the first profile. Use ./ to force a
-filename. Joining gives every member live control, including restart all.
+Run join on both sides, each naming the other side's USER@HOST. The first
+side waits up to 15 minutes and remains the group home. Both sides confirm.
+Remote joins require strict noninteractive SSH in both directions.
+Joining gives every member live control, including restart all.
 Leave withdraws your profile permanently. Revoke withdraws another member as
 administrator. Use list for member names. Both departures require fresh pairing.
 `
@@ -53,36 +50,9 @@ func (ui groupDialog) prompt(kind, text string) error {
 
 func (ui groupDialog) Info(text string) error { return ui.prompt("info", text) }
 
-var cancelled = errors.New("cancelled; no membership change")
+func (ui groupDialog) Waiting(text string) error { return ui.prompt("waiting", text) }
 
-func (ui groupDialog) Input(text string, secret bool) (string, error) {
-	kind := "input"
-	if secret {
-		kind = "secret"
-	}
-	if err := ui.prompt(kind, text); err != nil {
-		return "", err
-	}
-	if secret && !ui.plugin {
-		restore, err := linux.HideTerminalInput(os.Stdin)
-		if err != nil {
-			return "", err
-		}
-		defer restore()
-	}
-	line, err := ui.reader.ReadString('\n')
-	if err != nil {
-		return "", cancelled
-	}
-	value := strings.TrimSuffix(line, "\n")
-	if ui.plugin && json.Unmarshal([]byte(line), &value) != nil {
-		return "", cancelled
-	}
-	if strings.TrimSpace(value) == "" || ui.plugin && strings.TrimSpace(line) == "null" {
-		return "", cancelled
-	}
-	return value, nil
-}
+var cancelled = errors.New("cancelled; no membership change")
 
 func (ui groupDialog) Confirm(text string) error {
 	if !ui.plugin {
@@ -104,6 +74,12 @@ func (ui groupDialog) Confirm(text string) error {
 
 func runGroupCommand(args []string) (int, error) {
 	action := args[0]
+	if action == "_group-introduce" {
+		if len(args) != 1 {
+			return 2, usageError(action + " takes no arguments")
+		}
+		return 0, group.Introduce()
+	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	var profile string
 	if action == "identity" {
@@ -111,10 +87,9 @@ func runGroupCommand(args []string) (int, error) {
 	} else {
 		flags.StringVar(&profile, "profile", "", "OMP profile")
 	}
-	var plugin, pending, members, help bool
+	var plugin, members, help bool
 	switch action {
 	case "_group-complete":
-		flags.BoolVar(&pending, "pending", false, "pending fingerprints")
 		flags.BoolVar(&members, "members", false, "member fingerprints")
 	case "identity", "join", "leave", "revoke":
 		flags.BoolVar(&plugin, "ui", false, "OMP dialog")
@@ -136,7 +111,10 @@ func runGroupCommand(args []string) (int, error) {
 	operand := ""
 	if action == "join" || action == "revoke" {
 		if len(positionals) != 1 || strings.TrimSpace(positionals[0]) == "" {
-			return 2, usageError(action + " requires one identity; see ompi control help " + action)
+			if action == "join" {
+				return 2, usageError("join requires one USER@HOST; see ompi control help join")
+			}
+			return 2, usageError("revoke requires one fingerprint; see ompi control help revoke")
 		}
 		operand = positionals[0]
 	} else if len(positionals) != 0 {
@@ -155,39 +133,24 @@ func runGroupCommand(args []string) (int, error) {
 		return 0, group.Stop(scope)
 	case "_group-complete":
 		kind := "all"
-		if pending {
-			kind = "pending"
-		} else if members {
+		if members {
 			kind = "members"
 		}
 		out, err := group.SuggestionsFor(scope, kind)
 		if kind == "all" {
-			// Keep local pending words available even while the home is down.
 			return 0, json.NewEncoder(os.Stdout).Encode(out)
 		}
 		if err != nil {
 			return 1, err
 		}
-		values := out.Pending
-		if members {
-			values = out.Members
-		}
-		for _, value := range values {
+		for _, value := range out.Members {
 			fmt.Println(value)
 		}
 		return 0, nil
 	}
 	ui := groupDialog{plugin: plugin, reader: bufio.NewReader(os.Stdin)}
 	if action == "identity" {
-		var output io.Writer
-		if !plugin && !linux.IsTerminal(os.Stdout) {
-			output = os.Stdout
-		}
-		err := group.Identity(scope, ui, output)
-		if errors.Is(err, cancelled) {
-			return 0, nil
-		}
-		return 0, err
+		return 0, group.Identity(scope, ui)
 	}
 	if !plugin && (!linux.IsTerminal(os.Stdin) || !linux.IsTerminal(os.Stderr)) {
 		return 1, errors.New("membership changes require an interactive terminal or OMP dialog")

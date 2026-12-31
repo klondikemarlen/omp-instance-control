@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- `ompi control identity` and `/ompi identity` use the active profile without `--profile`. In OMP, press Escape to dismiss the identity without an error. The home administrator can choose **Yes** to save a public card. Cancelling the path prompt or choosing an existing file keeps the previous offer valid.
+- **Breaking change:** use `ompi control join USER@HOST` or `/ompi join USER@HOST` on both sides instead of exchanging files, words or codes. Local accounts need no login to one another. Different machines need existing noninteractive SSH access in both directions and private routes. Existing memberships remain valid. Restart unfinished invitations with the new commands.
+- `ompi control identity` and `/ompi identity` only display the active profile's identity. Redirecting output no longer creates an invitation.
 
 - Pair trusted OMP profiles across Linux accounts and private networks. Once paired, live controls including `restart all` span the entire group. Use `leave` for your profile or `revoke` for another member.
 

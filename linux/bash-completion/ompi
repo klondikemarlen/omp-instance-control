@@ -168,18 +168,13 @@ _ompi_control_completion()
     fi
     [[ -n $pending ]] && return 0
     if [[ $cur != -* ]]; then
-        if [[ $action == join || $action == revoke ]]; then
+        if [[ $action == revoke ]]; then
             (( ${#positionals[@]} == 0 )) || return 0
-            local group_candidates=--members candidate
-            if [[ $action == join ]]; then
-                _comp_compgen_filedir
-                [[ $cur == */* || $cur == '~'* ]] && return 0
-                group_candidates=--pending
-            fi
+            local candidate
             # Completion only reads the selected profile's existing candidates.
             while IFS= read -r candidate; do
                 [[ -n $candidate && $candidate == "$cur"* ]] && COMPREPLY+=("$candidate")
-            done < <(command ompi control _group-complete "$group_candidates" "${profile_arguments[@]}" 2>/dev/null)
+            done < <(command ompi control _group-complete --members "${profile_arguments[@]}" 2>/dev/null)
         elif [[ $action == send || $action == steer || ( $action == restart && ${#positionals[@]} == 0 ) ]]; then
             [[ $action == restart && all == "$cur"* ]] && COMPREPLY+=(all)
             [[ -z $cur || $cur =~ ^[a-f0-9]{1,32}$ ]] || return 0

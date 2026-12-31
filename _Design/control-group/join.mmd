@@ -9,32 +9,23 @@ config:
     rankSpacing: 38
 ---
 flowchart TB
-    a["A · ompi control identity<br/>Export a public card"]
-    b["B · ompi control join<br/>Verify A and request a connection"]
-    reply["Save B's reply card<br/>Carry B's code separately"]
-    back["A · ompi control join<br/>Verify B, enter the code and confirm"]
-    scope{"Standalone profiles<br/>on both sides?"}
-    review["A · Review and approve the full<br/>membership, home and administrator"]
-    resume["B · ompi control join A-WORDS<br/>Review and approve the same result"]
-    prepared["B's home prepares and freezes<br/>until A's decision is known"]
-    commit["A's home records the merge<br/>Enable group controls"]
-    stop["No merge before commit<br/>Keep both groups unchanged"]
-    a -->|Carry A's card to B| b
-    b --> reply
-    reply -->|Carry B's card back to A| back
-    back -->|Exchange authenticated| scope
-    back -->|Mismatch or cancellation| stop
-    scope -->|Yes · approvals complete| prepared
-    scope -->|No · review required| review
-    review -->|Switch back to B| resume
-    resume -->|B approves| prepared
-    resume -->|Refusal or expiry| stop
-    prepared -->|A records commit| commit
+    a["Alice · join bob@workstation<br/>Keep the command open"]
+    b["Bob · join alice@workstation"]
+    review["Bob reviews Alice's home and<br/>the entire combined membership"]
+    back["Alice reviews the same membership"]
+    prepared["Bob's home prepares and freezes<br/>until Alice's decision is known"]
+    commit["Alice's home records the merge<br/>Enable group controls"]
+    stop["No approval · groups unchanged"]
+    a --> b
+    b -->|Authenticated profiles| review
+    review -->|Approve| back
+    review -->|Decline| stop
+    back -->|Decline| stop
+    back -->|Approve| prepared
+    prepared -->|Record commit| commit
     classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
-    classDef check fill:#203856,stroke:#203856,color:#ffffff
     classDef success fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
     classDef refused fill:#fff1dd,stroke:#b36717,color:#733e12
-    class a,b,reply,back,review,resume,prepared step
-    class scope check
+    class a,b,review,back,prepared step
     class commit success
     class stop refused

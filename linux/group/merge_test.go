@@ -4,8 +4,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,13 +11,12 @@ import (
 )
 
 type exchangeDialog struct {
-	input   string
 	reviews []string
 	decline bool
 }
 
-func (*exchangeDialog) Info(string) error                     { return nil }
-func (ui *exchangeDialog) Input(string, bool) (string, error) { return ui.input, nil }
+func (*exchangeDialog) Info(string) error    { return nil }
+func (*exchangeDialog) Waiting(string) error { return nil }
 func (ui *exchangeDialog) Confirm(text string) error {
 	ui.reviews = append(ui.reviews, text)
 	if ui.decline {
@@ -44,92 +41,61 @@ func membership(t *testing.T, n *node) state {
 	return s
 }
 
-func requestJoin(t *testing.T, a, b *node) *exchange {
+func pairStreams(t *testing.T, a, b *node, expected Peer, left, right *exchangeDialog) (error, error) {
 	t.Helper()
-	offer, err := a.begin(membership(t, a), card{})
-	if err != nil {
+	host, guest := net.Pipe()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := host.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	p, err := b.begin(membership(t, b), offer.Offer)
-	if err != nil {
+	if err := guest.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	before := membership(t, a)
+	result := make(chan error, 1)
+	go func() {
+		result <- a.joinStream(host, true, expected, before, "bob@host", left)
+		host.Close()
+	}()
+	err := b.joinStream(guest, false, a.self, membership(t, b), "alice@host", right)
+	guest.Close()
+	return <-result, err
 }
 
-func confirmJoin(t *testing.T, a, b *node) *exchangeDialog {
+func confirmJoin(t *testing.T, a, b *node) {
 	t.Helper()
-	p := requestJoin(t, a, b)
-	ui := &exchangeDialog{input: p.Code}
-	if err := a.confirm(membership(t, a), p.Reply, ui); err != nil {
-		t.Fatal(err)
+	hostErr, guestErr := pairStreams(t, a, b, b.self, &exchangeDialog{}, &exchangeDialog{})
+	if hostErr != nil || guestErr != nil {
+		t.Fatalf("join failed: %v / %v", hostErr, guestErr)
 	}
-	return ui
 }
 
-func TestExchangeRejectsSubstitutionWrongCodesAndReplay(t *testing.T) {
+func TestJoinRejectsSubstitutedPeerBeforeReview(t *testing.T) {
 	a, b, outsider := newMember(t), newMember(t), newMember(t)
-	p := requestJoin(t, a, b)
-	changed := p.Offer
-	changed.Peer = outsider.self
-	if changed.valid() {
-		t.Fatal("substituted public key accepted")
-	}
-	expired := a.sign(card{Expires: time.Now().Add(-time.Second).Unix()})
-	if _, err := b.begin(membership(t, b), expired); err == nil {
-		t.Fatal("accepted expired card")
-	}
-	if _, err := outsider.call(b.self, request{Action: "review", Attempt: p.Reply.ID, Code: p.Code}); err == nil {
-		t.Fatal("unapproved profile obtained a review using copied exchange data")
-	}
-	if _, err := b.call(a.self, request{Action: "roster"}); err == nil {
-		t.Fatal("one-sided approval disclosed the roster")
-	}
-	for _, code := range []string{"0000000", p.Code} {
-		if err := a.confirm(membership(t, a), p.Reply, &exchangeDialog{input: code}); err == nil {
-			t.Fatal("incorrect or consumed code granted access")
-		}
-	}
-	if membership(t, a).Roster.contains(b.self.Key) {
-		t.Fatal("failed exchange enrolled a member")
-	}
-	p = requestJoin(t, a, b)
-	if err := a.confirm(membership(t, a), p.Reply, &exchangeDialog{input: p.Code}); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.confirm(membership(t, a), p.Reply, &exchangeDialog{input: p.Code}); err == nil {
-		t.Fatal("replayed reply accepted")
+	left, right := &exchangeDialog{}, &exchangeDialog{}
+	hostErr, guestErr := pairStreams(t, a, b, outsider.self, left, right)
+	if hostErr == nil || guestErr == nil || len(left.reviews)+len(right.reviews) != 0 {
+		t.Fatalf("substituted peer reached approval: %v / %v", hostErr, guestErr)
 	}
 	if _, err := outsider.call(a.self, request{Action: "roster"}); err == nil {
-		t.Fatal("unpaired profile read the joined roster")
+		t.Fatal("unpaired profile read the roster")
 	}
 }
 
-func TestCardLookupUsesLiteralPathAndExpectedFingerprint(t *testing.T) {
-	a, b := newMember(t), newMember(t)
-	p, err := a.begin(membership(t, a), card{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "an offer $(false)")
-	ui := &exchangeDialog{input: path, decline: true}
-	if err := saveCard(ui, p.Offer); err != nil {
-		t.Fatal(err)
-	}
-	if err := Join(b.scope, words(b.self.Key), ui); err == nil || !strings.Contains(err.Error(), "fingerprint") {
-		t.Fatalf("expected mismatch, got %v", err)
-	}
-	if err := Join(b.scope, words(a.self.Key), ui); err == nil || len(ui.reviews) != 1 || !strings.Contains(ui.reviews[0], a.self.Key) {
-		t.Fatalf("missing key check on local card: %v", err)
-	}
-	if membership(t, b).Pending != nil {
-		t.Fatal("cancelled join saved a request")
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := Join(b.scope, path, ui); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing file: %v", err)
+func TestJoinRequiresBothDecisions(t *testing.T) {
+	for _, side := range []string{"host", "guest"} {
+		t.Run(side, func(t *testing.T) {
+			a, b := newMember(t), newMember(t)
+			left := &exchangeDialog{decline: side == "host"}
+			right := &exchangeDialog{decline: side == "guest"}
+			hostErr, guestErr := pairStreams(t, a, b, b.self, left, right)
+			if hostErr == nil || guestErr == nil || membership(t, a).Pending != nil || membership(t, b).Pending != nil {
+				t.Fatalf("cancelled join advanced: %v / %v", hostErr, guestErr)
+			}
+			if _, err := b.call(a.self, request{Action: "roster"}); err == nil {
+				t.Fatal("one-sided approval disclosed live membership")
+			}
+		})
 	}
 }
 
@@ -137,15 +103,12 @@ func TestPopulatedGroupsRequireBothReviewsAndRecoverThroughFormerHome(t *testing
 	a, b, c, d := newMember(t), newMember(t), newMember(t), newMember(t)
 	confirmJoin(t, a, c)
 	confirmJoin(t, b, d)
-	left := confirmJoin(t, a, b)
-	if membership(t, a).Roster.contains(b.self.Key) {
-		t.Fatal("only A approved the union")
+	left, right := &exchangeDialog{}, &exchangeDialog{}
+	hostErr, guestErr := pairStreams(t, a, b, b.self, left, right)
+	if hostErr != nil || guestErr != nil {
+		t.Fatalf("merge failed: %v / %v", hostErr, guestErr)
 	}
-	right := &exchangeDialog{}
-	if err := Join(b.scope, words(a.self.Key), right); err != nil {
-		t.Fatal(err)
-	}
-	if len(left.reviews) != 2 || len(right.reviews) != 1 || left.reviews[1] != right.reviews[0] {
+	if len(left.reviews) != 1 || len(right.reviews) != 1 || strings.SplitN(left.reviews[0], "\n", 2)[1] != strings.SplitN(right.reviews[0], "\n", 2)[1] {
 		t.Fatal("administrators did not review the same change")
 	}
 	for _, n := range []*node{a, b, c, d} {
@@ -160,38 +123,43 @@ func TestPopulatedGroupsRequireBothReviewsAndRecoverThroughFormerHome(t *testing
 }
 
 func TestPreparedMergeResolvesLostAcknowledgementAndFencesDelayedCommit(t *testing.T) {
-	for _, outcome := range []string{"committed", "replaced offer", "changed roster", "cancelled"} {
+	for _, outcome := range []string{"committed", "expired", "changed roster", "decision before commit", "old invitation"} {
 		t.Run(outcome, func(t *testing.T) {
 			a, b, c := newMember(t), newMember(t), newMember(t)
 			confirmJoin(t, a, c)
-			confirmJoin(t, a, b)
-			p := membership(t, b).Pending
-			if outcome == "cancelled" {
-				if err := resume(b.scope, &exchangeDialog{decline: true}, p); err == nil {
-					t.Fatal("declined review succeeded")
-				}
-				if membership(t, a).Roster.contains(b.self.Key) || membership(t, b).Home != b.self {
-					t.Fatal("cancelled merge changed membership")
-				}
-				return
+			left, right := membership(t, a), membership(t, b)
+			p := exchange{Stage: "approved", Local: left.Roster, Remote: right.Roster,
+				Offer: joinEndpoint{Version: 2, Peer: a.self, ID: nonce(), Expires: time.Now().Add(time.Minute).Unix()},
+				Reply: joinEndpoint{Peer: b.self, ID: nonce()}}
+			if err := a.recordApproval(left, &p); err != nil {
+				t.Fatal(err)
 			}
-			if err := b.update(func(s *state) error { s.Pending.Stage = "prepared"; return nil }); err != nil {
+			p.Local, p.Remote, p.Stage = right.Roster, left.Roster, "prepared"
+			if err := b.recordApproval(right, &p); err != nil {
 				t.Fatal(err)
 			}
 			commit := request{Action: "commit", Attempt: p.Reply.ID, Roster: p.Local}
 			switch outcome {
-			case "committed":
-				// The coordinator commits, but the participant never sees this reply.
-				if _, err := b.call(a.self, commit); err != nil {
-					t.Fatal(err)
-				}
-			case "replaced offer":
-				if _, err := a.begin(membership(t, a), card{}); err != nil {
+			case "expired", "old invitation":
+				if err := a.update(func(s *state) error {
+					if outcome == "expired" {
+						s.Pending.Offer.Expires = time.Now().Add(-time.Second).Unix()
+					} else {
+						s.Pending.Offer.Version = 1
+					}
+					return nil
+				}); err != nil {
 					t.Fatal(err)
 				}
 			case "changed roster":
 				if err := Withdraw(a.scope, words(c.self.Key), &exchangeDialog{}); err != nil {
 					t.Fatal(err)
+				}
+			}
+			if outcome != "decision before commit" {
+				result, err := b.call(a.self, commit)
+				if err != nil || (result.Status == "committed") != (outcome == "committed") {
+					t.Fatalf("wrong commit outcome: %q %v", result.Status, err)
 				}
 			}
 			revision := membership(t, a).Roster.Revision

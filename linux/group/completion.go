@@ -7,16 +7,15 @@ import (
 )
 
 type Suggestions struct {
-	Pending []string `json:"pending"`
 	Members []string `json:"members"`
 	Targets []string `json:"targets"`
 	Linked  bool     `json:"linked"`
 }
 
 // SuggestionsFor reads only existing identities. Never start a service or
-// follow an unconfirmed card, redirect or pending decision during completion.
+// follow an unconfirmed redirect or pending decision during completion.
 func SuggestionsFor(scope protocol.Scope, kind string) (Suggestions, error) {
-	out := Suggestions{Pending: []string{}, Members: []string{}, Targets: []string{}}
+	out := Suggestions{Members: []string{}, Targets: []string{}}
 	n, err := readNode(scope)
 	if err != nil || n == nil {
 		return out, err
@@ -25,13 +24,8 @@ func SuggestionsFor(scope protocol.Scope, kind string) (Suggestions, error) {
 	if err != nil {
 		return out, err
 	}
-	if p := s.Pending; p.active() || s.frozen() {
-		if p.Offer.Peer != n.self {
-			out.Pending = append(out.Pending, words(p.Offer.Peer.Key))
-		}
-	}
 	out.Linked = s.linked(n.self)
-	if kind == "pending" || !out.Linked || s.frozen() {
+	if !out.Linked || s.frozen() {
 		return out, nil
 	}
 	if s.Home == n.self {

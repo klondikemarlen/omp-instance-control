@@ -299,10 +299,9 @@ function getArgumentCompletions(
         tokenPrefix
       )
     }
-    if (context.positionals.length !== 0 || !["join", "revoke"].includes(command)) return []
+    if (context.positionals.length !== 0 || command !== "revoke") return []
 
-    const suggestions = groupSuggestions(completedTokens)
-    const words = command === "join" ? suggestions?.pending : suggestions?.members
+    const words = groupSuggestions(completedTokens)?.members
     return completionValues(
       (words ?? []).map((word) => completionItem(word)),
       completedTokens,
@@ -676,8 +675,8 @@ export function registerOmpiCommand(
             root: [
               "Usage: /ompi COMMAND",
               "list                 Show private-group members and participating terminals",
-              "identity             Show this profile's identity or save a connection card",
-              "join WORDS|PATH      Request or approve a private-group connection",
+              "identity             Show this profile's identity",
+              "join USER@HOST       Join a private group by reciprocal invitation",
               "leave                Withdraw this profile from its private group",
               "revoke WORDS         Withdraw another member as group administrator",
               "restart [ID|all] [now]  Restart this terminal, one peer, or all in scope",
@@ -807,7 +806,7 @@ export function registerOmpiCommand(
         const launch = runtime?.launch
         const scope = controlScope(ctx.cwd, normalizeProfile(values.profile), launch?.scope)
         if (action === "pair") {
-          await runGroupPairing(ctx, operation, target, scope, launch)
+          await runGroupPairing(ctx, operation, target, scope, launch, keybindings)
           await groupCompletions.refresh(scope, ctx.cwd, { force: true })
           return
         }

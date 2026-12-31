@@ -12,8 +12,6 @@ const bashAvailable = process.platform === "linux" && existsSync(framework)
 const defaultRestartId = "a1".repeat(16)
 const workRestartId = "b2".repeat(16)
 const workRunningId = `b2${"c3".repeat(15)}`
-const defaultPendingWords = "forest-silver-ocean-stone-breeze"
-const workPendingWords = "forest-silver-ember-stone-breeze"
 const workMemberWords = "forest-silver-meadow-stone-breeze"
 
 function complete(words, cwd) {
@@ -35,8 +33,6 @@ function complete(words, cwd) {
         `    'control _restart-targets --profile work') printf '%s\\n' ${workRestartId} ${workRunningId} ;;`,
         `    'control _restart-targets --running --profile work') printf '%s\\n' ${workRunningId} ;;`,
         "    'control _restart-targets --profile all') ;;",
-        `    'control _group-complete --pending') printf '%s\\n' ${defaultPendingWords} ;;`,
-        `    'control _group-complete --pending --profile work') printf '%s\\n' ${workPendingWords} ;;`,
         `    'control _group-complete --members --profile work') printf '%s\\n' ${workMemberWords} ;;`,
         '    *) printf "Unexpected completion query: %s\\n" "$*" >&3; return 1 ;;',
         "  esac",
@@ -452,41 +448,11 @@ test(
 )
 
 test(
-  "when typing a join fingerprint prefix, completion offers the matching pending fingerprint",
+  "when typing a join endpoint, completion offers no discovered peers",
   { skip: !bashAvailable },
   () => {
     // Arrange
-    const words = ["ompi", "control", "join", "forest-"]
-
-    // Act
-    const candidates = complete(words)
-
-    // Assert
-    assert.deepEqual(candidates, ["forest-silver-ocean-stone-breeze"])
-  }
-)
-
-test(
-  "when join selects the work profile, completion offers only its matching pending fingerprint",
-  { skip: !bashAvailable },
-  () => {
-    // Arrange
-    const words = ["ompi", "control", "join", "--profile=work", "forest-"]
-
-    // Act
-    const candidates = complete(words)
-
-    // Assert
-    assert.deepEqual(candidates, ["forest-silver-ember-stone-breeze"])
-  }
-)
-
-test(
-  "when typing an unknown join fingerprint, completion offers no fingerprints",
-  { skip: !bashAvailable },
-  () => {
-    // Arrange
-    const words = ["ompi", "control", "join", "unrecognized-fingerprint"]
+    const words = ["ompi", "control", "join", "--profile=work", "alice@"]
 
     // Act
     const candidates = complete(words)
@@ -512,11 +478,11 @@ test(
 )
 
 test(
-  "when join is waiting for a profile name, completion offers no fingerprints",
+  "when join is waiting for a profile name, completion offers no peer operands",
   { skip: !bashAvailable },
   () => {
     // Arrange
-    const words = ["ompi", "control", "join", "--profile", "forest-"]
+    const words = ["ompi", "control", "join", "--profile", "work"]
 
     // Act
     const candidates = complete(words)
@@ -602,28 +568,7 @@ for (const action of ["join", "leave", "revoke"]) {
 }
 
 test(
-  "when a card path contains spaces, join completes it alongside pending fingerprints",
-  { skip: !bashAvailable },
-  (t) => {
-    // Arrange
-    const directory = mkdtempSync(join(tmpdir(), "ompi-completion-"))
-    t.after(() => rmSync(directory, { recursive: true }))
-    writeFileSync(join(directory, "forest card.ompi"), "")
-    const words = ["ompi", "control", "join", "forest"]
-
-    // Act
-    const candidates = complete(words, directory)
-
-    // Assert
-    assert.deepEqual(candidates.toSorted(), [
-      "forest card.ompi",
-      "forest-silver-ocean-stone-breeze",
-    ])
-  }
-)
-
-test(
-  "when a join card prefix starts with ./, completion offers only the relative path",
+  "when typing a local file prefix, join does not complete paths",
   { skip: !bashAvailable },
   (t) => {
     // Arrange
@@ -636,6 +581,6 @@ test(
     const candidates = complete(words, directory)
 
     // Assert
-    assert.deepEqual(candidates, ["./forest card.ompi"])
+    assert.deepEqual(candidates, [])
   }
 )

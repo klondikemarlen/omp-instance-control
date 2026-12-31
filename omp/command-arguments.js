@@ -8,11 +8,12 @@ export const PAIRING_HELP = {
   identity: [
     "Usage: /ompi identity",
     "Show the active profile's fingerprint, public key and private route.",
-    "The group administrator can also save a public connection card.",
   ],
   join: [
-    "Usage: /ompi join WORDS|PATH [--profile NAME]",
-    "Quote a card path that contains spaces. Words find only a pending connection.",
+    "Usage: /ompi join USER@HOST [--profile NAME]",
+    "Run join on both sides, each naming the other side's USER@HOST.",
+    "The first side waits up to 15 minutes and remains the group home. Both sides confirm.",
+    "Remote joins require strict noninteractive SSH in both directions.",
   ],
   leave: [
     "Usage: /ompi leave [--profile NAME]",

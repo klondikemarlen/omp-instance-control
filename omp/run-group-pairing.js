@@ -3,7 +3,7 @@ import { createInterface } from "node:readline"
 
 import { helperError, INSTALL_HELP, nativeInvocation, safePrompt } from "./group-native.js"
 
-export async function runGroupPairing(ctx, operation, target, scope, launch) {
+export async function runGroupPairing(ctx, operation, target, scope, launch, keybindings) {
   const invocation = nativeInvocation(scope, ctx.cwd, launch)
   const operands = ["--ui"]
   if (target !== undefined) {
@@ -17,6 +17,8 @@ export async function runGroupPairing(ctx, operation, target, scope, launch) {
   )
   const dialog = new AbortController()
   const closed = Promise.withResolvers()
+  let interrupted = false
+  let reviewing = false
   let stderr = ""
   let spawnError
   child.stderr.setEncoding("utf8")
@@ -34,7 +36,19 @@ export async function runGroupPairing(ctx, operation, target, scope, launch) {
   child.stdin.on("error", () => {})
 
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  let stopListening
   try {
+    if (operation === "join") {
+      stopListening = ctx.ui.onTerminalInput((data) => {
+        if (reviewing || dialog.signal.aborted) return undefined
+        if (data !== "\u0003" && !keybindings.matches(data, "app.clear")) return undefined
+
+        if (!interrupted) {
+          interrupted = child.kill("SIGINT")
+        }
+        return { consume: true }
+      })
+    }
     for await (const line of lines) {
       let prompt
       try {
@@ -45,23 +59,39 @@ export async function runGroupPairing(ctx, operation, target, scope, launch) {
       if (typeof prompt?.text !== "string") {
         throw new Error("Native ompi sent an invalid pairing prompt. " + INSTALL_HELP)
       }
+      if (interrupted) break
+      reviewing = prompt.kind === "info" || prompt.kind === "confirm"
       const response = await promptUser(ctx, prompt, dialog.signal)
+      reviewing = false
       if (response !== undefined && !dialog.signal.aborted) {
         child.stdin.write(`${JSON.stringify(response)}\n`)
       }
     }
-  } catch (error) {
-    child.kill()
-    throw error
+    const code = await closed.promise
+    if (code === 0) return
+    if (interrupted) {
+      ctx.ui.notify("Join interrupted.", "info")
+      return
+    }
+    throw helperError(spawnError, stderr, operation)
+  } finally {
+    stopListening?.()
+    lines.close()
+    if (!dialog.signal.aborted) {
+      child.kill()
+      await closed.promise
+    }
   }
-
-  if ((await closed.promise) !== 0) throw helperError(spawnError, stderr, operation)
 }
 
 async function promptUser(ctx, { kind, text }, signal) {
   const message = safePrompt(text)
   if (kind === "info") {
     await showPairingInfo(ctx, message)
+    return
+  }
+  if (kind === "waiting") {
+    ctx.ui.notify(`${message}\nPress Ctrl-C to cancel.`, "info")
     return
   }
   if (kind === "confirm") {
@@ -76,14 +106,10 @@ async function promptUser(ctx, { kind, text }, signal) {
       (await ctx.ui.confirm("ompi Private Group", review, { signal, initialIndex: 1 })) === true
     )
   }
-  if (kind === "input" || kind === "secret") {
-    return (await ctx.ui.input(message, undefined, { signal, secret: kind === "secret" })) ?? null
-  }
   throw new Error("Native ompi sent an unsupported pairing prompt. " + INSTALL_HELP)
 }
 
 async function showPairingInfo(ctx, message) {
-  // A one-use code stays in the local view, not in notices, dialog status, or collab prompts.
   const lines = [
     "ompi Private Group",
     "",

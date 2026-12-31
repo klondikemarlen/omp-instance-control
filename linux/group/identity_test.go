@@ -8,29 +8,6 @@ import (
 	"testing"
 )
 
-func TestIdentityKeepsPendingOfferWhenDestinationAlreadyExists(t *testing.T) {
-	n := newMember(t)
-	path := filepath.Join(t.TempDir(), "first.ompi")
-	ui := &exchangeDialog{input: path}
-	if err := Identity(n.scope, ui, nil); err != nil {
-		t.Fatal(err)
-	}
-	original, err := readCard(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	err = Identity(n.scope, ui, nil)
-
-	if !errors.Is(err, os.ErrExist) {
-		t.Fatalf("expected refusal to overwrite the first card, got %v", err)
-	}
-	pending := membership(t, n).Pending
-	if pending == nil || pending.Offer.ID != original.ID {
-		t.Fatal("refused export invalidated the first card")
-	}
-}
-
 func TestReadingUninitializedControlIdentityDoesNotCreateDirectories(t *testing.T) {
 	scope := isolatedGroupScope(t)
 	current, err := readNode(scope)
@@ -197,10 +174,7 @@ func TestControlPeerRequiresCanonicalPrivateRoute(t *testing.T) {
 
 func TestControlKeyFingerprintHasStableWordForm(t *testing.T) {
 	phrase := words(strings.Repeat("00", 32))
-	if phrase != "harbor-harp-kite-palm-willow" || !wordForm(phrase) {
+	if phrase != "harbor-harp-kite-palm-willow" {
 		t.Fatalf("invalid or changed fingerprint: %q", phrase)
-	}
-	if wordForm("./"+phrase) || wordForm(phrase+"-extra") || wordForm("harbor--kite-palm-willow") {
-		t.Fatal("a path or malformed word fingerprint was accepted as a fingerprint")
 	}
 }
