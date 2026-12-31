@@ -50,28 +50,11 @@ Start a fresh OMP process afterward. This adds peer controls, not an endpoint or
 
 ## Pair Trusted Profiles
 
-With **ompi 7** on both sides, pair two accounts by naming each other. Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin. Existing groups do not need to pair again.
+Check `ompi control version` on both sides. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). For **ompi 7**, follow the [reciprocal join guide](_Design/control-group/README.md#pair-two-accounts-on-one-screen). Do not mix versions during pairing. Existing groups do not need to pair again.
 
 **Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
 
-```bash
-# Alice on workstation: leave this running while switching desktops.
-ompi control join bob@workstation
-
-# Bob on workstation: name Alice and approve the membership.
-ompi control join alice@workstation
-
-# Return to Alice, approve the same membership, then check either account.
-ompi control list
-```
-
-Replace `workstation` with the local hostname or `localhost`. No SSH, password, file transfer or code is needed locally. In managed or ordinary OMP use `/ompi join USER@HOST`. Use `ompi control identity` or `/ompi identity` to inspect your profile, not to start a request.
-
-Start from each group's enrolled administrator profile. The first stays home and administers the combined group, including offline members. Use `leave` to withdraw your profile or `revoke WORDS` as administrator to withdraw another member even while it is offline. Neither closes sessions. Returning requires fresh pairing.
-
-For **different machines**, both accounts need existing noninteractive OpenSSH access to the other with verified host keys. This login access is broader than group control. SSH introduces the profiles; it does not carry ongoing traffic. **Before first use of identity or join**, set `OMPI_CONTROL_ADDRESS` on each side to its own stable private IP. Allow the displayed TCP ports only across your private network. The default is loopback. Keep identity and membership state private under the profile's agent directory.
-
-The private service starts on demand and stays up independently of OMP. After reboot, launch ompi or run `ompi control list` on the home and each participating profile.
+Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin. The private service starts on demand and stays up independently of OMP. After reboot, launch ompi or run `ompi control list` on the home and each participating profile.
 
 After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. If the home is down, use full local launch IDs; ambiguous or incomplete lookups cannot identify remote targets. Cleanup, restore and recovery stay local. See the [pairing and recovery diagrams](_Design/control-group/README.md).
 

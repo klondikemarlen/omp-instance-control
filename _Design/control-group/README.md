@@ -4,6 +4,10 @@ Pair OMP profiles once, then control their current and future participating sess
 
 ## Pair Two Accounts on One Screen
 
+Use ompi 7 on both sides. Replace `workstation` with the local hostname or `localhost`. No SSH, password, file transfer or code is needed locally. Start from each group's enrolled administrator profile.
+
+For different machines, first configure the [private routes](#connections-and-withdrawal). Both accounts need existing noninteractive OpenSSH access to the other with verified host keys and permission to run the matching `ompi` on the noninteractive SSH `PATH`. This login access is broader than group control. SSH introduces the profiles; it does not carry ongoing traffic.
+
 On workstation, Alice runs `ompi control join bob@workstation` and leaves the command running. Bob runs `ompi control join alice@workstation` and reviews the proposed membership. Alice returns to her terminal and approves the same result. Both commands must remain open during pairing.
 
 ![Both accounts name each other. Bob reviews first, then Alice. Bob prepares the change and Alice records the decision.](join.png)
