@@ -15,6 +15,8 @@ import (
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
+const launchIDLength = 32
+
 type memberTransport struct {
 	peer     Peer
 	dispatch func(request) (reply, error)
@@ -102,11 +104,15 @@ func validateLive(live Live) error {
 }
 
 func instancePrefix(target string) bool {
-	return target != "" && len(target) <= 32 && strings.Trim(target, "0123456789abcdef") == ""
+	return target != "" && len(target) <= launchIDLength && strings.Trim(target, "0123456789abcdef") == ""
 }
 
 func memberUnavailable(member memberSnapshot) cli.Row {
-	return cli.Row{Member: words(member.transport.peer.Key), Status: "unreachable", Error: member.err.Error()}
+	return cli.Row{
+		Member: words(member.transport.peer.Key),
+		Status: "unreachable",
+		Error:  "Launch count unknown: " + member.err.Error(),
+	}
 }
 
 func listMembers(members []memberSnapshot, targetsOnly bool) []cli.Row {
@@ -143,17 +149,18 @@ func listMembers(members []memberSnapshot, targetsOnly bool) []cli.Row {
 	return slices.Concat(perMember...)
 }
 
-func selectMember(members []memberSnapshot, prefix string) (memberSnapshot, []cli.Row) {
+func selectMember(members []memberSnapshot, target string) (memberSnapshot, []cli.Row) {
+	exact := len(target) == launchIDLength
 	var match memberSnapshot
-	var missing []cli.Row
-	var ambiguous bool
+	var incomplete, ambiguous bool
+
 	for _, member := range members {
 		if member.err != nil {
-			missing = append(missing, memberUnavailable(member))
+			incomplete = true
 			continue
 		}
 		for index, record := range member.transport.selected {
-			if !strings.HasPrefix(record.InstanceID, prefix) {
+			if record.InstanceID != target && (exact || !strings.HasPrefix(record.InstanceID, target)) {
 				continue
 			}
 			if match.transport.selected != nil {
@@ -164,18 +171,34 @@ func selectMember(members []memberSnapshot, prefix string) (memberSnapshot, []cl
 			match.transport.selected = member.transport.selected[index : index+1]
 		}
 	}
-	if ambiguous {
-		row := cli.Row{InstanceID: prefix, Status: "failed", ErrorCode: "AMBIGUOUS_INSTANCE", Error: "Instance ID prefix matches multiple group launches; no command was sent."}
-		return memberSnapshot{}, append([]cli.Row{row}, missing...)
+
+	matched := match.transport.selected != nil
+	failure := cli.Row{InstanceID: target, Status: "failed"}
+	switch {
+	case ambiguous:
+		failure.ErrorCode = "AMBIGUOUS_INSTANCE"
+		failure.Error = "Target matches multiple group launches; no command was sent."
+	case incomplete && !exact:
+		failure.ErrorCode = "GROUP_COVERAGE_INCOMPLETE"
+		failure.Error = "Some group members are unreachable. Use a full launch ID; no command was sent."
+	case incomplete && !matched:
+		failure.ErrorCode = "GROUP_COVERAGE_INCOMPLETE"
+		failure.Error = "No reachable member reported that launch ID; no command was sent."
+	case !matched:
+		failure.Error = "No matching group instance found."
+	default:
+		return match, nil
 	}
-	if len(missing) != 0 {
-		row := cli.Row{InstanceID: prefix, Status: "failed", ErrorCode: "GROUP_COVERAGE_INCOMPLETE", Error: "Cannot resolve an instance while group members are unreachable; no command was sent."}
-		return memberSnapshot{}, append([]cli.Row{row}, missing...)
+
+	rows := []cli.Row{failure}
+	if incomplete {
+		for _, member := range members {
+			if member.err != nil {
+				rows = append(rows, memberUnavailable(member))
+			}
+		}
 	}
-	if match.transport.selected == nil {
-		return memberSnapshot{}, []cli.Row{{InstanceID: prefix, Status: "failed", Error: "No matching group instance found."}}
-	}
-	return match, nil
+	return memberSnapshot{}, rows
 }
 
 func (transport memberTransport) discover() ([]protocol.Record, error) {
@@ -247,13 +270,13 @@ func (transport memberTransport) Request(ctx context.Context, record protocol.Re
 	return response, nil
 }
 
-// bridge accepts only the local end of an exact, single-use home admission.
-func (n *node) bridge(home string, r request) (reply, error) {
+// bridge accepts only the local end of an exact, single-use admission.
+func (n *node) bridge(sender string, r request) (reply, error) {
 	if r.Action == "records" {
 		if r.Live != (Live{}) || r.Command != (protocol.Request{}) || r.Record != (protocol.Record{}) {
 			return reply{}, denied
 		}
-		if err := n.admit(home, r); err != nil {
+		if err := n.admit(sender, r); err != nil {
 			return reply{}, err
 		}
 		records, err := n.local.ReadRecords()
@@ -263,7 +286,7 @@ func (n *node) bridge(home string, r request) (reply, error) {
 		return reply{}, denied
 	}
 	if r.Live.Action == "exit" {
-		if err := n.admit(home, r); err != nil {
+		if err := n.admit(sender, r); err != nil {
 			return reply{}, err
 		}
 		return reply{Exited: n.local.RestartExited(r.Command.InstanceID, r.Command.RequestID)}, nil
@@ -272,7 +295,7 @@ func (n *node) bridge(home string, r request) (reply, error) {
 		return reply{}, denied
 	}
 	// Check membership once at the boundary to local discovery and IPC.
-	if err := n.admit(home, r); err != nil {
+	if err := n.admit(sender, r); err != nil {
 		return reply{}, err
 	}
 	current, err := n.local.ReadRecord(r.Record.InstanceID)

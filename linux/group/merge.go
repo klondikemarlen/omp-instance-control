@@ -7,156 +7,224 @@ import (
 	"time"
 )
 
-// Retain the stored field names so an existing prepared participant can
-// still resolve its home’s durable decision after a package upgrade.
-type joinEndpoint struct {
-	Version int
-	Peer    Peer
-	ID      string
-	Expires int64
-}
-
-type exchange struct {
-	Stage  string
-	Offer  joinEndpoint
-	Reply  joinEndpoint
-	Local  Roster
-	Remote Roster
+// The first participant coordinates this change only. Each side prepares its
+// own peers over existing pins; neither side can prepare the other's roster.
+type change struct {
+	ID          string
+	Coordinator Peer
+	Partner     Peer
+	Left, Right Roster
+	Departing   Peer
+	Expires     int64
 }
 
 type decision struct {
-	Peer      string
+	Digest    [32]byte
 	Committed bool
-}
-
-func (p *exchange) active() bool {
-	return p != nil && p.Offer.Expires > time.Now().Unix()
 }
 
 func sameRoster(a, b Roster) bool {
 	return a.Revision == b.Revision && slices.Equal(a.Members, b.Members)
 }
 
-func union(a, b Roster) (Roster, error) {
-	joined := Roster{Revision: nonce(), Members: slices.Concat(a.Members, b.Members)}
-	if !validRoster(a) || !validRoster(b) || !validRoster(joined) {
+func (p *change) result() (Roster, error) {
+	if !validRoster(p.Left) || !slices.Contains(p.Left.Members, p.Coordinator) || p.ID == p.Left.Revision || p.ID == p.Right.Revision {
+		return Roster{}, denied
+	}
+	next := Roster{Revision: p.ID}
+	if p.Departing != (Peer{}) {
+		if !slices.Contains(p.Left.Members, p.Departing) || len(p.Right.Members) != 0 || p.Partner != (Peer{}) {
+			return Roster{}, denied
+		}
+		next.Members = slices.DeleteFunc(slices.Clone(p.Left.Members), func(peer Peer) bool { return peer == p.Departing })
+	} else {
+		if !validRoster(p.Right) || !slices.Contains(p.Right.Members, p.Partner) {
+			return Roster{}, denied
+		}
+		next.Members = slices.Concat(p.Left.Members, p.Right.Members)
+	}
+	if !validRoster(next) {
 		return Roster{}, errors.New("invalid or overlapping group membership")
 	}
-	return joined, nil
+	return next, nil
 }
 
-func (n *node) recordApproval(s state, p *exchange) error {
-	return n.update(func(current *state) error {
-		if !p.active() || current.frozen() || current.Home != n.self || !sameRoster(current.Roster, p.Local) || !samePending(current.Pending, s.Pending) {
+func (p *change) authorizes(caller string, current Roster) bool {
+	return caller == p.Coordinator.Key && sameRoster(current, p.Left) ||
+		caller == p.Partner.Key && sameRoster(current, p.Right)
+}
+
+func (p *change) digest() [32]byte {
+	return digest(request{Change: p})
+}
+
+func (n *node) prepare(caller string, p *change) error {
+	if p == nil || p.Expires <= time.Now().Unix() {
+		return denied
+	}
+	if _, err := p.result(); err != nil {
+		return err
+	}
+	// Reject delayed prepares and unreachable recovery routes before freezing.
+	// Never connect to a proposed coordinator on an outsider's request.
+	if p.Coordinator != n.self {
+		s, err := n.load()
+		if err != nil || s.frozen() || !p.authorizes(caller, s.Roster) || n.self == p.Departing {
 			return denied
 		}
-		if current.Pending != nil && current.Pending.Stage == "approved" {
-			if current.Pending.active() && current.Pending.Offer.Version == 2 {
-				return errors.New("another join is awaiting its outcome")
-			}
-			current.decide(current.Pending, false)
+		result, err := n.call(p.Coordinator, request{Action: "outcome", Change: p})
+		if err != nil || result.Status != "pending" {
+			return errors.New("cannot verify the pending change with the initiating profile")
 		}
-		current.Pending = p
+	}
+	return n.update(func(s *state) error {
+		if s.frozen() || !p.authorizes(caller, s.Roster) || (p.Departing == n.self && caller != n.self.Key) {
+			return denied
+		}
+		if _, settled := s.Decisions[p.ID]; settled {
+			return denied
+		}
+		s.Pending = p
 		return nil
 	})
 }
 
-func samePending(a, b *exchange) bool {
-	if a == nil || b == nil {
-		return a == b
+func (n *node) preparePeers(p *change, roster Roster) error {
+	for _, peer := range roster.Members {
+		if peer == n.self || peer == p.Departing {
+			continue
+		}
+		if _, err := n.call(peer, request{Action: "prepare", Change: p}); err != nil {
+			return fmt.Errorf("cannot update %s; start every remaining profile and check private routes: %w", words(peer.Key), err)
+		}
 	}
-	return a.Stage == b.Stage && a.Offer.ID == b.Offer.ID && a.Reply.ID == b.Reply.ID
+	return nil
 }
 
-func (n *node) pairRequest(caller string, r request) (reply, error) {
-	var result reply
-	err := n.update(func(s *state) error {
-		if d, ok := s.Decisions[r.Attempt]; ok && d.Peer == caller {
-			result.Status = "aborted"
-			if d.Committed {
-				result.Status = "committed"
+// No network wait holds the state lock. The initiating profile publishes its
+// decision and local result together, before anyone can learn of a commit.
+func (n *node) coordinate(p *change, preparePartner func() error) error {
+	if err := n.prepare(n.self.Key, p); err != nil {
+		return err
+	}
+	prepareErr := n.preparePeers(p, p.Left)
+	if prepareErr == nil && preparePartner != nil {
+		prepareErr = preparePartner()
+	}
+	if err := n.decide(p, prepareErr == nil); err != nil {
+		return fmt.Errorf("membership decision unconfirmed; check list before retrying: %w", err)
+	}
+	var pending error
+	for _, group := range []Roster{p.Left, p.Right} {
+		for _, peer := range group.Members {
+			if peer == n.self || peer == p.Departing {
+				continue
 			}
-			return nil
+			if _, err := n.call(peer, request{Action: "settle", Attempt: p.ID}); err != nil {
+				pending = fmt.Errorf("membership changed; %s has not confirmed it, check list there", words(peer.Key))
+			}
 		}
-		p := s.Pending
-		if s.Home != n.self || p == nil || p.Reply.ID != r.Attempt || r.Attempt == "" || !sameRoster(p.Local, s.Roster) {
+	}
+	if prepareErr != nil {
+		return prepareErr
+	}
+	return pending
+}
+
+func (n *node) decide(p *change, commit bool) error {
+	return n.update(func(s *state) error {
+		if p.Coordinator != n.self || s.Pending == nil || s.Pending.ID != p.ID {
 			return denied
 		}
-		if p.Offer.Peer != n.self || caller != p.Reply.Peer.Key || p.Stage != "approved" {
-			return denied
+		if commit && s.Pending.Expires <= time.Now().Unix() {
+			return errors.New("membership change expired")
 		}
-		// Recovery fences a delayed commit. Only a new reciprocal join
-		// can commit; an older prepared participant can still ask for a decision.
-		if r.Action == "decision" || !p.active() || p.Offer.Version != 2 {
-			s.decide(p, false)
-			result.Status = "aborted"
-			return nil
-		}
-		if r.Action != "commit" || !sameRoster(r.Roster, p.Remote) {
-			return denied
-		}
-		joined, err := union(p.Local, p.Remote)
+		return n.apply(s, commit)
+	})
+}
+
+func (n *node) apply(s *state, commit bool) error {
+	p := s.Pending
+	if commit {
+		next, err := p.result()
 		if err != nil {
 			return err
 		}
-		s.Roster = joined
-		for _, member := range joined.Members {
-			delete(s.Forward, member.Key)
-			delete(s.Revoked, member.Key)
+		if p.Departing == n.self {
+			s.Roster = n.standalone().Roster
+		} else {
+			if p.Departing != (Peer{}) {
+				if s.Removed == nil {
+					s.Removed = make(map[string]string)
+				}
+				s.Removed[s.Roster.Revision] = p.Departing.Key
+			}
+			s.Roster = next
 		}
-		s.decide(p, true)
-		result.Status = "committed"
-		return nil
-	})
-	return result, err
-}
-
-func (s *state) decide(p *exchange, committed bool) {
+	}
 	if s.Decisions == nil {
 		s.Decisions = make(map[string]decision)
 	}
-	s.Decisions[p.Reply.ID] = decision{Peer: p.Reply.Peer.Key, Committed: committed}
+	s.Decisions[p.ID] = decision{Digest: p.digest(), Committed: commit}
 	s.Pending = nil
+	return nil
 }
 
-func (n *node) resolvePrepared(s state) error {
-	return n.settle(s.Pending, "decision")
-}
-
-// A prepared participant never guesses the result on timeout. A lost response
-// leaves it frozen until the original coordinator returns its durable decision.
-func (n *node) settle(p *exchange, action string) error {
-	result, err := n.call(p.Offer.Peer, request{Action: action, Attempt: p.Reply.ID, Roster: p.Local})
+// Only the coordinator can expire an undecided change. A prepared peer never
+// infers an abort from a timeout or a missing acknowledgement.
+func (n *node) outcome(caller string, p *change) (reply, error) {
+	if p == nil || p.Coordinator != n.self || (!p.Left.contains(caller) && !p.Right.contains(caller)) {
+		return reply{}, denied
+	}
+	s, err := n.load()
 	if err != nil {
-		return fmt.Errorf("merge decision pending; reconnect to the home: %w", err)
+		return reply{}, err
 	}
-	if result.Status != "committed" && result.Status != "aborted" {
-		return denied
+	if s.Pending != nil && s.Pending.ID == p.ID && s.Pending.Coordinator == n.self {
+		if s.Pending.digest() != p.digest() {
+			return reply{}, denied
+		}
+		if s.Pending.Expires > time.Now().Unix() {
+			return reply{Status: "pending"}, nil
+		}
+		if err := n.decide(s.Pending, false); err != nil {
+			return reply{}, err
+		}
+		s, err = n.load()
+		if err != nil {
+			return reply{}, err
+		}
 	}
-	err = n.update(func(s *state) error {
-		if !s.frozen() || !samePending(s.Pending, p) {
-			return denied
-		}
-		if result.Status == "committed" {
-			if s.Forward == nil {
-				s.Forward = make(map[string]Peer)
-			}
-			for _, member := range p.Local.Members {
-				if member != n.self {
-					s.Forward[member.Key] = p.Offer.Peer
-				}
-			}
-			s.Home = p.Offer.Peer
-			s.Roster = Roster{}
-		}
-		s.Pending = nil
-		return nil
-	})
+	d, ok := s.Decisions[p.ID]
+	if !ok || d.Digest != p.digest() {
+		return reply{}, denied
+	}
+	if d.Committed {
+		return reply{Status: "committed"}, nil
+	}
+	return reply{Status: "aborted"}, nil
+}
+
+func (n *node) settle(caller, attempt string) error {
+	s, err := n.load()
 	if err != nil {
 		return err
 	}
-	if result.Status == "aborted" {
-		return errors.New("merge aborted; both groups are unchanged")
+	p := s.Pending
+	if p == nil || p.ID != attempt || p.Coordinator.Key != caller {
+		return denied
 	}
-	return nil
+	result, err := n.call(p.Coordinator, request{Action: "outcome", Change: p})
+	if err != nil || (result.Status != "committed" && result.Status != "aborted") {
+		return fmt.Errorf("membership decision pending; reconnect to %s and check list", words(p.Coordinator.Key))
+	}
+	if p.Coordinator == n.self {
+		return nil
+	}
+	return n.update(func(current *state) error {
+		if current.Pending == nil || current.Pending.ID != p.ID || current.Pending.Coordinator != p.Coordinator {
+			return denied
+		}
+		return n.apply(current, result.Status == "committed")
+	})
 }

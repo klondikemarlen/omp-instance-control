@@ -62,9 +62,8 @@ type request struct {
 	Record                                  protocol.Record
 	Command                                 protocol.Request
 	Attempt                                 string
-	Roster                                  Roster
-	Target                                  Peer
 	Digest                                  [32]byte
+	Change                                  *change `json:",omitempty"`
 }
 
 type reply struct {
@@ -78,16 +77,16 @@ type reply struct {
 	Status       string
 }
 
-// Only the home can change a roster. Other profiles keep a pin, not an
-// independently usable copy of the home’s authorization decisions.
+const stateVersion = 2
+
 type state struct {
+	Version   int
 	Owner     string
-	Home      Peer
 	Roster    Roster
-	Pending   *exchange
-	Decisions map[string]decision
-	Forward   map[string]Peer
-	Revoked   map[string]bool
+	Pending   *change             `json:",omitempty"`
+	Decisions map[string]decision `json:",omitempty"`
+	Removed   map[string]string   `json:",omitempty"`
+	Migration *migrationState     `json:",omitempty"`
 }
 
 func nonce() string {
@@ -97,24 +96,29 @@ func nonce() string {
 }
 
 func (n *node) standalone() state {
-	return state{Owner: n.self.Key, Home: n.self, Roster: Roster{Revision: nonce(), Members: []Peer{n.self}}}
+	return state{Version: stateVersion, Owner: n.self.Key, Roster: Roster{Revision: nonce(), Members: []Peer{n.self}}}
 }
 
 func (n *node) load() (state, error) {
 	var s state
-	err := linux.ReadPrivateJSON(filepath.Join(n.dir, "state.json"), &s)
-	if err != nil {
+	if err := linux.ReadPrivateJSON(filepath.Join(n.dir, "state.json"), &s); err != nil {
 		return state{}, err
 	}
-	if s.Owner != n.self.Key || !validPeer(s.Home) || (s.Home == n.self && !validRoster(s.Roster)) {
-		return state{}, errors.New("invalid group state or changed profile key; fresh pairing required")
+	if s.Version != stateVersion || s.Owner != n.self.Key {
+		return state{}, errors.New("invalid group state or changed profile key")
+	}
+	if s.Migration.incomplete() {
+		return state{}, errMigrationNeeded
+	}
+	if !validRoster(s.Roster) || !slices.Contains(s.Roster.Members, n.self) {
+		return state{}, errors.New("invalid group state or changed profile key")
 	}
 	return s, nil
 }
 
 // Serialize CLI decisions and service admissions across processes. Never hold
 // this lock across network calls or an operator prompt.
-func (n *node) update(change func(*state) error) error {
+func (n *node) withStateLock(operation func() error) error {
 	file, err := os.OpenFile(filepath.Join(n.dir, "state.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
@@ -123,14 +127,20 @@ func (n *node) update(change func(*state) error) error {
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	s, err := n.load()
-	if err != nil {
-		return err
-	}
-	if err := change(&s); err != nil {
-		return err
-	}
-	return n.save(s)
+	return operation()
+}
+
+func (n *node) update(apply func(*state) error) error {
+	return n.withStateLock(func() error {
+		s, err := n.load()
+		if err != nil {
+			return err
+		}
+		if err := apply(&s); err != nil {
+			return err
+		}
+		return n.save(s)
+	})
 }
 
 func (n *node) save(s state) error {
@@ -146,59 +156,46 @@ func (n *node) save(s state) error {
 }
 
 var denied = errors.New("group access denied")
-var unavailable = errors.New("membership unavailable; check the group home and private route")
 
 func (n *node) handle(caller string, r request) (reply, error) {
+	if result, handled, err := n.migrationRequest(caller, r); handled {
+		return result, err
+	}
 	s, err := n.load()
+	if errors.Is(err, errMigrationNeeded) {
+		if err := n.migrateFor(caller); err != nil {
+			return reply{}, denied
+		}
+		s, err = n.load()
+	}
 	if err != nil {
 		return reply{}, denied
 	}
 	switch r.Action {
-	case "commit", "decision":
-		return n.pairRequest(caller, r)
-	case "records", "operate":
-		if s.frozen() {
-			return reply{}, denied
-		}
-		if s.Home.Key != caller && s.Home != n.self {
-			// A returning member learns a successor only from its pinned home.
-			s, err = n.current()
-			if err != nil {
-				return reply{}, denied
-			}
-		}
-		if s.Home.Key != caller || s.frozen() {
-			return reply{}, denied
-		}
-		return n.bridge(caller, r)
-	case "roster":
-		if s.Revoked[caller] {
-			return reply{Status: "revoked"}, nil
-		}
-		if next, ok := s.Forward[caller]; ok {
-			return reply{Next: next}, nil
-		}
-		if s.Home != n.self || s.frozen() {
-			return reply{}, unavailable
-		}
-		if !s.Roster.contains(caller) {
-			return reply{}, denied
-		}
-		return reply{Roster: s.Roster}, nil
+	case "prepare":
+		return reply{}, n.prepare(caller, r.Change)
+	case "outcome":
+		return n.outcome(caller, r.Change)
+	case "settle":
+		return reply{}, n.settle(caller, r.Attempt)
 	}
-	if s.Home != n.self || s.frozen() || s.Roster.Revision != r.Revision {
-		return reply{}, denied
+	if r.Action == "removed" && s.Removed[r.Revision] == caller {
+		return reply{Status: "removed"}, nil
 	}
-	if r.Action == "withdraw" && (caller == n.self.Key || caller == r.Target.Key && s.Roster.contains(caller)) {
-		return n.withdraw(r)
-	}
-	if !s.Roster.contains(caller) {
+	if s.frozen() || s.Roster.Revision != r.Revision || !s.Roster.contains(caller) {
 		return reply{}, denied
 	}
 	switch r.Action {
+	case "records", "operate":
+		return n.bridge(caller, r)
 	case "admit":
 		return reply{}, n.consume(caller, r)
 	case "live", "batch":
+		// A profile coordinates only its own requests. Peers cannot use it
+		// as a proxy for a second discovery or dispatch.
+		if caller != n.self.Key {
+			return reply{}, denied
+		}
 		result, err := n.live(caller, r, s.Roster)
 		if err != nil {
 			return reply{}, err
@@ -226,7 +223,7 @@ func digest(r request) [32]byte {
 
 func (n *node) dispatch(caller string, to Peer, revision string, r request) (reply, error) {
 	s, err := n.load()
-	if err != nil || s.Home != n.self || s.frozen() || revision != s.Roster.Revision || !s.Roster.contains(caller) || !slices.Contains(s.Roster.Members, to) {
+	if err != nil || caller != n.self.Key || s.frozen() || revision != s.Roster.Revision || !slices.Contains(s.Roster.Members, to) {
 		return reply{}, denied
 	}
 	r.Member, r.Revision, r.Ticket = caller, revision, nonce()
@@ -244,13 +241,27 @@ func (n *node) dispatch(caller string, to Peer, revision string, r request) (rep
 	return n.call(to, r)
 }
 
-func (n *node) admit(home string, r request) error {
+func (n *node) admit(sender string, r request) error {
 	s, err := n.load()
-	if err != nil || s.Home.Key != home || s.frozen() {
+	if err != nil || s.frozen() || sender != r.Member || s.Roster.Revision != r.Revision {
 		return denied
 	}
-	_, err = n.call(s.Home, request{Action: "admit", Revision: r.Revision, Ticket: r.Ticket, Digest: digest(r)})
-	return err
+	for _, peer := range s.Roster.Members {
+		if peer.Key != sender {
+			continue
+		}
+		_, err := n.call(peer, request{Action: "admit", Revision: r.Revision, Ticket: r.Ticket, Digest: digest(r)})
+		if err != nil {
+			return err
+		}
+		// Withdrawal may have committed while the ticket was in flight.
+		current, err := n.load()
+		if err != nil || current.frozen() || current.Roster.Revision != r.Revision {
+			return denied
+		}
+		return nil
+	}
+	return denied
 }
 
 func (n *node) consume(caller string, r request) error {
@@ -268,106 +279,8 @@ func (n *node) consume(caller string, r request) error {
 	return nil
 }
 
-func (n *node) withdraw(r request) (reply, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	err := n.update(func(s *state) error {
-		if s.Home != n.self || s.frozen() || s.Roster.Revision != r.Revision || !slices.Contains(s.Roster.Members, r.Target) {
-			return denied
-		}
-		s.Roster.Members = slices.DeleteFunc(s.Roster.Members, func(p Peer) bool { return p == r.Target })
-		s.Roster.Revision = nonce()
-		if s.Revoked == nil {
-			s.Revoked = make(map[string]bool)
-		}
-		s.Revoked[r.Target.Key] = true
-		if s.Pending != nil && s.Pending.Stage == "approved" {
-			s.decide(s.Pending, false)
-		}
-		s.Pending = nil
-		if len(s.Roster.Members) == 0 {
-			s.Roster = n.standalone().Roster
-		}
-		return nil
-	})
-	if err != nil {
-		return reply{}, err
-	}
-	for _, g := range n.grants {
-		if g.admitted {
-			return reply{Status: "Access withdrawn. An earlier handoff may still be pending."}, nil
-		}
-	}
-	return reply{Status: "Access withdrawn. Fresh pairing is required to rejoin."}, nil
-}
-
-// Resolve a retired home's authenticated handoff before serving the successor.
-func (n *node) current() (state, error) {
-	seen := map[Peer]bool{}
-	for {
-		s, err := n.load()
-		if err != nil {
-			return state{}, err
-		}
-		if s.frozen() {
-			if err := n.resolvePrepared(s); err != nil {
-				return state{}, err
-			}
-			continue
-		}
-		if s.Home == n.self {
-			return s, nil
-		}
-		if seen[s.Home] {
-			return state{}, unavailable
-		}
-		seen[s.Home] = true
-		result, err := n.call(s.Home, request{Action: "roster"})
-		if err != nil {
-			return state{}, unavailable
-		}
-		if result.Status == "revoked" {
-			if err := n.detach(s.Home); err != nil {
-				return state{}, err
-			}
-			continue
-		}
-		if result.Next.Key == "" {
-			if !validRoster(result.Roster) || !slices.Contains(result.Roster.Members, n.self) {
-				return state{}, denied
-			}
-			s.Roster = result.Roster
-			return s, nil
-		}
-		if !validPeer(result.Next) {
-			return state{}, denied
-		}
-		if err := n.update(func(local *state) error {
-			if local.Home != s.Home {
-				return denied
-			}
-			local.Home = result.Next
-			return nil
-		}); err != nil {
-			return state{}, err
-		}
-	}
-}
-
-func (n *node) detach(home Peer) error {
-	return n.update(func(s *state) error {
-		if s.Home != home || home == n.self {
-			return denied
-		}
-		s.Home = n.self
-		s.Roster = n.standalone().Roster
-		s.Pending = nil
-		return nil
-	})
-}
-
 func validRoster(g Roster) bool {
-	if len(g.Revision) != 48 || len(g.Members) == 0 {
+	if !lowerHex(g.Revision, 48) || len(g.Members) == 0 {
 		return false
 	}
 	seen := make(map[string]bool)
@@ -380,20 +293,23 @@ func validRoster(g Roster) bool {
 	return true
 }
 
-func (s state) frozen() bool { return s.Pending != nil && s.Pending.Stage == "prepared" }
+func (s state) frozen() bool { return s.Pending != nil }
 
 func (s state) linked(self Peer) bool {
-	return s.Home != self || len(s.Roster.Members) > 1 || !s.Roster.contains(self.Key) || s.frozen()
+	return len(s.Roster.Members) > 1 || !s.Roster.contains(self.Key) || s.frozen()
 }
 
 // Start wakes a previously enrolled profile; an ordinary launch never enrolls.
 func Start(scope protocol.Scope) error {
-	_, err := openNode(scope, false)
-	return err
+	n, err := openNode(scope, false)
+	if err != nil || n == nil {
+		return err
+	}
+	return n.migrate()
 }
 
 // Control returns handled=false only for a local operation. An unavailable
-// home must never turn a group batch into an apparently successful local one.
+// membership must never turn a group batch into an apparently successful local one.
 func Control(scope protocol.Scope, action Live, progress func([]cli.Row) bool) ([]cli.Row, bool, error) {
 	n, err := openNode(scope, false)
 	if err != nil {
@@ -406,12 +322,12 @@ func Control(scope protocol.Scope, action Live, progress func([]cli.Row) bool) (
 	if err != nil {
 		return localOnly(scope, action, err)
 	}
-	if !s.linked(n.self) || !s.Roster.contains(n.self.Key) {
+	if !s.linked(n.self) {
 		return nil, false, nil
 	}
 	r := request{Action: "live", Revision: s.Roster.Revision, Live: action}
 	for {
-		result, err := n.callRemote(s.Home, r)
+		result, err := n.callRemote(n.self, r)
 		if err != nil {
 			if action.Action == "list" {
 				return localOnly(scope, action, err)
@@ -435,9 +351,9 @@ func localOnly(scope protocol.Scope, action Live, cause error) ([]cli.Row, bool,
 	}
 	if action.Action == "list" {
 		rows, err := cli.ListInstances(local)
-		return append(rows, cli.Row{Status: "unreachable", Error: cause.Error(), Member: "group home"}), true, err
+		return append(rows, cli.Row{Status: "unreachable", Error: cause.Error(), Member: "group"}), true, err
 	}
-	if len(action.Target) == 32 {
+	if len(action.Target) == launchIDLength {
 		if _, err := local.ReadRecord(action.Target); err == nil {
 			return nil, false, nil
 		}

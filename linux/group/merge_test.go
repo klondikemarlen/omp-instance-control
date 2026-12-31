@@ -11,11 +11,15 @@ import (
 )
 
 type exchangeDialog struct {
+	notices []string
 	reviews []string
 	decline bool
 }
 
-func (*exchangeDialog) Info(string) error    { return nil }
+func (ui *exchangeDialog) Info(text string) error {
+	ui.notices = append(ui.notices, text)
+	return nil
+}
 func (*exchangeDialog) Waiting(string) error { return nil }
 func (ui *exchangeDialog) Confirm(text string) error {
 	ui.reviews = append(ui.reviews, text)
@@ -70,36 +74,77 @@ func confirmJoin(t *testing.T, a, b *node) {
 	}
 }
 
-func TestJoinDirectsAnEnrolledMemberToItsAdministrator(t *testing.T) {
-	home, member := newMember(t), newMember(t)
-	confirmJoin(t, home, member)
-	before := membership(t, home).Roster
+func TestAuthenticatedRepeatJoinPreservesMembershipWithoutReview(t *testing.T) {
+	a, b := newMember(t), newMember(t)
+	confirmJoin(t, a, b)
+	before := membership(t, a).Roster
+	left, right := &exchangeDialog{}, &exchangeDialog{}
 
-	err := Join(member.scope, "other@localhost", &exchangeDialog{})
+	hostErr, guestErr := pairStreams(t, b, a, a.self, left, right)
 
-	want := "this profile already belongs to a group; check ompi control list before pairing again. Only the administrator (" + words(home.self.Key) + ") can add profiles"
-	if err == nil || err.Error() != want {
-		t.Fatalf("member join: got %v, want %q", err, want)
+	if hostErr != nil || guestErr != nil {
+		t.Fatalf("repeat join failed: %v / %v", hostErr, guestErr)
 	}
-	if !sameRoster(membership(t, home).Roster, before) {
-		t.Fatal("refused join changed the group")
+	for _, ui := range []*exchangeDialog{left, right} {
+		if len(ui.reviews) != 0 || !slices.Equal(ui.notices, []string{"Already connected. Use list to view the group."}) {
+			t.Fatalf("unexpected repeat join interaction: %+v", ui)
+		}
+	}
+	if !sameRoster(before, membership(t, a).Roster) || !sameRoster(before, membership(t, b).Roster) {
+		t.Fatal("repeat join changed membership")
 	}
 }
 
-func TestJoinDoesNotDirectMembersToADepartedAdministrator(t *testing.T) {
-	home, member := newMember(t), newMember(t)
-	confirmJoin(t, home, member)
-	if err := Withdraw(home.scope, "", &exchangeDialog{}); err != nil {
+func TestMemberRevokesOfflineFounderAndPairsAnotherProfile(t *testing.T) {
+	a, b, c, d := newMember(t), newMember(t), newMember(t), newMember(t)
+	confirmJoin(t, a, b)
+	confirmJoin(t, b, c)
+	if err := Stop(a.scope); err != nil {
+		t.Fatal(err)
+	}
+	choices, err := SuggestionsFor(c.scope, "members")
+	if err != nil || !slices.Equal(choices.Members, []string{words(a.self.Key), words(b.self.Key)}) {
+		t.Fatalf("revoke candidates: %+v, %v", choices, err)
+	}
+	if err := Withdraw(c.scope, words(a.self.Key), &exchangeDialog{}); err != nil {
+		t.Fatal(err)
+	}
+	confirmJoin(t, b, d)
+
+	for _, member := range []*node{b, c, d} {
+		if !slices.Equal(membership(t, member).Roster.Members, []Peer{b.self, c.self, d.self}) {
+			t.Fatal("survivors disagreed after revocation and joining")
+		}
+	}
+	if s, err := a.current(); err != nil || s.linked(a.self) {
+		t.Fatalf("former founder did not detach: %v", err)
+	}
+}
+
+func TestOfflineSurvivorPreventsJoinAndRevocation(t *testing.T) {
+	a, b, c, d := newMember(t), newMember(t), newMember(t), newMember(t)
+	confirmJoin(t, a, b)
+	confirmJoin(t, c, a)
+	before := membership(t, a).Roster
+	if err := Stop(b.scope); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, profile := range []*node{home, member} {
-		err := Join(profile.scope, "other@localhost", &exchangeDialog{})
-
-		want := "the administrator (" + words(home.self.Key) + ") left this group; no member can add profiles"
-		if err == nil || err.Error() != want {
-			t.Fatalf("join after administrator withdrawal: got %v, want %q", err, want)
+	left, right := pairStreams(t, d, c, c.self, &exchangeDialog{}, &exchangeDialog{})
+	if left == nil || right == nil {
+		t.Fatalf("incomplete join reported success: %v / %v", left, right)
+	}
+	if err := Withdraw(c.scope, words(a.self.Key), &exchangeDialog{}); err == nil {
+		t.Fatal("revoked without the other survivor")
+	}
+	for _, member := range []*node{a, b, c} {
+		current := membership(t, member)
+		if current.frozen() || !sameRoster(current.Roster, before) {
+			t.Fatal("failed change left a partial group")
 		}
+	}
+	if membership(t, d).linked(d.self) {
+		t.Fatal("joining profile did not remain local")
 	}
 }
 
@@ -132,7 +177,7 @@ func TestJoinRequiresBothDecisions(t *testing.T) {
 	}
 }
 
-func TestPopulatedGroupsRequireBothReviewsAndRecoverThroughFormerHome(t *testing.T) {
+func TestPopulatedGroupsRequireBothReviewsAndAgreeOnTheUnion(t *testing.T) {
 	a, b, c, d := newMember(t), newMember(t), newMember(t), newMember(t)
 	confirmJoin(t, a, c)
 	confirmJoin(t, b, d)
@@ -142,75 +187,90 @@ func TestPopulatedGroupsRequireBothReviewsAndRecoverThroughFormerHome(t *testing
 		t.Fatalf("merge failed: %v / %v", hostErr, guestErr)
 	}
 	if len(left.reviews) != 1 || len(right.reviews) != 1 || strings.SplitN(left.reviews[0], "\n", 2)[1] != strings.SplitN(right.reviews[0], "\n", 2)[1] {
-		t.Fatal("administrators did not review the same change")
+		t.Fatal("operators did not review the same change")
 	}
 	for _, n := range []*node{a, b, c, d} {
 		if !strings.Contains(right.reviews[0], n.self.Key) {
 			t.Fatal("missing member in final review")
 		}
 		s, err := n.current()
-		if err != nil || s.Home != a.self || !slices.Equal(s.Roster.Members, []Peer{a.self, c.self, b.self, d.self}) {
+		if err != nil || !slices.Equal(s.Roster.Members, []Peer{a.self, c.self, b.self, d.self}) {
 			t.Fatalf("returning member did not reach merged roster: %v", err)
 		}
 	}
 }
 
-func TestPreparedMergeResolvesLostAcknowledgementAndFencesDelayedCommit(t *testing.T) {
-	for _, outcome := range []string{"committed", "expired", "changed roster", "decision before commit", "old invitation"} {
-		t.Run(outcome, func(t *testing.T) {
-			a, b, c := newMember(t), newMember(t), newMember(t)
-			confirmJoin(t, a, c)
-			left, right := membership(t, a), membership(t, b)
-			p := exchange{Stage: "approved", Local: left.Roster, Remote: right.Roster,
-				Offer: joinEndpoint{Version: 2, Peer: a.self, ID: nonce(), Expires: time.Now().Add(time.Minute).Unix()},
-				Reply: joinEndpoint{Peer: b.self, ID: nonce()}}
-			if err := a.recordApproval(left, &p); err != nil {
+func TestPreparedMergeRecoversOnlyTheRecordedDecision(t *testing.T) {
+	for _, commit := range []bool{true, false} {
+		name := "aborted"
+		if commit {
+			name = "committed"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, b := newMember(t), newMember(t)
+			p := &change{ID: nonce(), Coordinator: a.self, Partner: b.self,
+				Left: membership(t, a).Roster, Right: membership(t, b).Roster, Expires: time.Now().Add(time.Minute).Unix()}
+			if err := a.prepare(a.self.Key, p); err != nil {
 				t.Fatal(err)
 			}
-			p.Local, p.Remote, p.Stage = right.Roster, left.Roster, "prepared"
-			if err := b.recordApproval(right, &p); err != nil {
+			if err := b.prepare(b.self.Key, p); err != nil {
 				t.Fatal(err)
 			}
-			commit := request{Action: "commit", Attempt: p.Reply.ID, Roster: p.Local}
-			switch outcome {
-			case "expired", "old invitation":
-				if err := a.update(func(s *state) error {
-					if outcome == "expired" {
-						s.Pending.Offer.Expires = time.Now().Add(-time.Second).Unix()
-					} else {
-						s.Pending.Offer.Version = 1
-					}
-					return nil
-				}); err != nil {
-					t.Fatal(err)
-				}
-			case "changed roster":
-				if err := Withdraw(a.scope, words(c.self.Key), &exchangeDialog{}); err != nil {
-					t.Fatal(err)
-				}
+			if _, err := b.current(); err == nil || !membership(t, b).frozen() {
+				t.Fatal("participant guessed an unresolved decision")
 			}
-			if outcome != "decision before commit" {
-				result, err := b.call(a.self, commit)
-				if err != nil || (result.Status == "committed") != (outcome == "committed") {
-					t.Fatalf("wrong commit outcome: %q %v", result.Status, err)
-				}
+			if err := a.decide(p, commit); err != nil {
+				t.Fatal(err)
 			}
-			revision := membership(t, a).Roster.Revision
-			err := b.resolvePrepared(membership(t, b))
-			if (err == nil) != (outcome == "committed") || membership(t, b).frozen() {
-				t.Fatalf("incorrect recovery: %v", err)
+			recovered, err := b.current()
+			if err != nil || recovered.frozen() || recovered.linked(b.self) != commit {
+				t.Fatalf("lost acknowledgement: %+v, %v", recovered, err)
 			}
-			result, err := b.call(a.self, commit)
-			if err != nil || (result.Status == "committed") != (outcome == "committed") || membership(t, a).Roster.Revision != revision {
-				t.Fatalf("delayed commit changed decision: %q %v", result.Status, err)
+			if err := a.decide(p, !commit); err == nil {
+				t.Fatal("replaced a durable decision")
+			}
+			if err := b.prepare(b.self.Key, p); err == nil {
+				t.Fatal("replayed a settled transaction")
+			}
+			if sameRoster(membership(t, a).Roster, recovered.Roster) != commit {
+				t.Fatal("recovery did not preserve the recorded outcome")
 			}
 		})
+	}
+}
+
+func TestExpiredChangeCannotCommitOrDisplaceCompetingMembership(t *testing.T) {
+	a, b := newMember(t), newMember(t)
+	p := &change{ID: nonce(), Coordinator: a.self, Partner: b.self,
+		Left: membership(t, a).Roster, Right: membership(t, b).Roster, Expires: time.Now().Add(time.Minute).Unix()}
+	if err := a.prepare(a.self.Key, p); err != nil {
+		t.Fatal(err)
+	}
+	competing := *p
+	competing.ID = nonce()
+	if err := a.prepare(a.self.Key, &competing); err == nil {
+		t.Fatal("competing change displaced prepared membership")
+	}
+	if err := a.update(func(s *state) error {
+		s.Pending.Expires = time.Now().Add(-time.Second).Unix()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.decide(p, true); err == nil {
+		t.Fatal("delayed approval committed an expired change")
+	}
+	current, err := a.current()
+	if err != nil || current.frozen() || !sameRoster(current.Roster, p.Left) {
+		t.Fatalf("expiration did not restore original membership: %v", err)
 	}
 }
 
 func TestRevocationBlocksAnAlreadyAuthenticatedConnection(t *testing.T) {
 	home, member := newMember(t), newMember(t)
 	confirmJoin(t, home, member)
+	revision := membership(t, member).Roster.Revision
 	config, err := member.tlsConfig(home.self.Key)
 	if err != nil {
 		t.Fatal(err)
@@ -227,14 +287,14 @@ func TestRevocationBlocksAnAlreadyAuthenticatedConnection(t *testing.T) {
 	if err := Withdraw(home.scope, words(member.self.Key), &exchangeDialog{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeRPC(connection, request{Action: "roster"}); err != nil {
+	if err := writeRPC(connection, request{Action: "records", Revision: revision, Member: member.self.Key, Ticket: nonce()}); err != nil {
 		t.Fatal(err)
 	}
 	var result channelReply
 	if err := readRPC(connection, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Reply.Status != "revoked" || len(result.Reply.Roster.Members) != 0 {
+	if result.Error != denied.Error() || result.Reply.Records != nil {
 		t.Fatal("connection established before revocation retained access")
 	}
 }
@@ -263,10 +323,11 @@ func TestOfflineRevocationAndLeaveInvalidatePriorAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := Withdraw(b.scope, "", &exchangeDialog{}); err == nil {
-		t.Fatal("claimed withdrawal without home")
+		t.Fatal("claimed withdrawal without a surviving peer")
 	}
-	if _, handled, err := Control(b.scope, Live{Action: "restart", Target: "all"}, nil); !handled || err == nil {
-		t.Fatal("restarted local subset without authority")
+	rows, handled, err := Control(b.scope, Live{Action: "restart", Target: "all"}, nil)
+	if err != nil || !handled || len(rows) != 1 || rows[0].Status != "unreachable" || rows[0].Member != words(a.self.Key) {
+		t.Fatalf("restart omitted unreachable peer: %+v, %v", rows, err)
 	}
 	if err := Start(a.scope); err != nil {
 		t.Fatal(err)

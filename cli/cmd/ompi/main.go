@@ -35,7 +35,7 @@ const controlHelp = `Usage:
   ompi control recover FILE
   ompi control usage [--json]
 
-Restart IDs may be unique lowercase hexadecimal prefixes.
+` + launchIDHelp + `
 Without now, OMP settles active and queued work without sending a message,
 then replaces the native ompi wrapper and OMP. With now, the same wrapper
 interrupts and reloads OMP and its plugins, then continues the unfinished
@@ -48,6 +48,8 @@ acknowledgement means handed to the host API, not processed or completed.
 After pairing, live controls including restart all span the private group.
 Use 'ompi control help join' for reciprocal pairing and the trust boundary.
 `
+
+const launchIDHelp = "Use a full launch ID when discovery is incomplete; otherwise a unique lowercase hexadecimal prefix is enough."
 
 func main() {
 	code, err := run(os.Args[1:])
@@ -118,7 +120,7 @@ func runControl(args []string) (int, error) {
 		case "resume":
 			fmt.Print(resumeHelp)
 		case "send", "steer":
-			fmt.Printf("Usage: ompi control %s [--profile NAME] [--json] ID MESSAGE\n  ID may be a unique lowercase hexadecimal prefix.\n  Options precede ID. Quote MESSAGE as one literal shell argument. Idle delivery starts a turn.\n", args[1])
+			fmt.Printf("Usage: ompi control %s [--profile NAME] [--json] ID MESSAGE\n  %s\n  Options precede ID. Quote MESSAGE as one literal shell argument. Idle delivery starts a turn.\n", args[1], launchIDHelp)
 			if args[1] == "send" {
 				fmt.Println("  Queues a follow-up. Submitted means handed to the host API, not processed or completed.")
 			} else {
@@ -268,7 +270,7 @@ func runControlAction(args []string) (int, error) {
 		case "restart":
 			fmt.Print(restartHelp)
 		case "send", "steer":
-			fmt.Printf("Usage: ompi control %s [--profile NAME] [--json] ID MESSAGE\n  ID may be a unique lowercase hexadecimal prefix. MESSAGE is literal text.\n", action)
+			fmt.Printf("Usage: ompi control %s [--profile NAME] [--json] ID MESSAGE\n  %s\n  MESSAGE is literal text.\n", action, launchIDHelp)
 			if action == "send" {
 				fmt.Println("  Queues a follow-up.")
 			} else {

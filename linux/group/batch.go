@@ -19,8 +19,8 @@ const (
 	retainedCompletedBatches    = 16
 )
 
-// The home, not the terminal making the request, owns these results. The lock
-// protects the batch links and progress; network calls run outside it.
+// The requesting profile's service owns these results so observation survives
+// terminal disconnects. The lock protects progress, not network calls.
 type batch struct {
 	id, caller, revision string
 	rows                 []cli.Row

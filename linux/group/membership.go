@@ -3,8 +3,10 @@ package group
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
@@ -54,9 +56,6 @@ func Withdraw(scope protocol.Scope, target string, ui Dialog) error {
 	departing := n.self
 	label := "Leave this group permanently?"
 	if target != "" {
-		if s.Home != n.self {
-			return errors.New("only the group administrator can revoke another member")
-		}
 		var matches []Peer
 		for _, p := range s.Roster.Members {
 			if words(p.Key) == target {
@@ -69,22 +68,78 @@ func Withdraw(scope protocol.Scope, target string, ui Dialog) error {
 		departing = matches[0]
 		label = "Revoke this member permanently?"
 	}
-	if !s.Roster.contains(departing.Key) {
-		return denied
-	}
-	remaining := s.Roster
-	remaining.Members = slices.DeleteFunc(slices.Clone(remaining.Members), func(p Peer) bool { return p == departing })
-	if err := ui.Confirm("Departing: " + describe(departing) + "\nRemaining:" + members(remaining) + "\nHome and administrator: " + words(s.Home.Key) + "\nLocal sessions stay open. Rejoining requires fresh pairing. " + label); err != nil {
+	p := &change{ID: nonce(), Coordinator: n.self, Left: s.Roster, Departing: departing}
+	remaining, err := p.result()
+	if err != nil {
 		return err
 	}
-	result, err := n.callRemote(s.Home, request{Action: "withdraw", Target: departing, Revision: s.Roster.Revision})
-	if err != nil {
-		return fmt.Errorf("withdrawal not confirmed; check list before retrying: %w", err)
+	if err := ui.Confirm("Departing: " + describe(departing) + "\nRemaining:" + members(remaining) + "\nLocal sessions stay open. Rejoining requires fresh pairing. " + label); err != nil {
+		return err
 	}
-	if departing == n.self && s.Home != n.self {
-		if err := n.detach(s.Home); err != nil {
-			return err
+	p.Expires = time.Now().Add(joinWait).Unix()
+	if err := n.coordinate(p, nil); err != nil {
+		return err
+	}
+	return ui.Info("Access withdrawn. Already accepted work may finish. Fresh pairing is required to rejoin.")
+}
+
+// A removed peer can be offline during withdrawal. Its old revision no longer
+// works anywhere else. Only an exact notice for that revision detaches it.
+func (n *node) current() (state, error) {
+	s, err := n.load()
+	if errors.Is(err, errMigrationNeeded) {
+		if err := n.migrate(); err != nil {
+			return state{}, err
+		}
+		s, err = n.load()
+	}
+	if err != nil {
+		return state{}, err
+	}
+	if s.Pending != nil {
+		if err := n.settle(s.Pending.Coordinator.Key, s.Pending.ID); err != nil {
+			return state{}, err
+		}
+		s, err = n.load()
+		if err != nil || s.frozen() {
+			return state{}, denied
 		}
 	}
-	return ui.Info(result.Status)
+	if !s.linked(n.self) || !n.removed(s.Roster) {
+		return s, nil
+	}
+	if err := n.update(func(local *state) error {
+		if local.frozen() || !sameRoster(local.Roster, s.Roster) {
+			return denied
+		}
+		local.Roster = n.standalone().Roster
+		return nil
+	}); err != nil {
+		return state{}, err
+	}
+	return n.load()
+}
+
+func (n *node) removed(roster Roster) bool {
+	var queries sync.WaitGroup
+	var removed atomic.Bool
+	deadline := time.Now().Add(probeTimeout)
+	for _, peer := range roster.Members {
+		if peer == n.self {
+			continue
+		}
+		queries.Go(func() {
+			connection, err := n.connect(peer, deadline, false)
+			if err != nil {
+				return
+			}
+			defer connection.Close()
+			result, err := exchangeRPC(connection, request{Action: "removed", Revision: roster.Revision})
+			if err == nil && result.Status == "removed" {
+				removed.Store(true)
+			}
+		})
+	}
+	queries.Wait()
+	return removed.Load()
 }

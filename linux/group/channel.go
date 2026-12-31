@@ -27,7 +27,8 @@ import (
 )
 
 const (
-	groupALPN           = "ompi-control/1"
+	groupALPN           = "ompi-control/2"
+	legacyGroupALPN     = "ompi-control/1"
 	groupChildScopeEnv  = "OMPI_CONTROL_CHILD_SCOPE"
 	serviceLockFilename = "service.lock"
 	servicePing         = "_ping"
@@ -66,6 +67,7 @@ func openNode(scope protocol.Scope, create bool) (*node, error) {
 	}
 	defer lock.Close()
 	deadline := time.Now().Add(startupTimeout)
+	retiring := false
 
 	for {
 		acquired, err := tryServiceLock(lock)
@@ -88,12 +90,18 @@ func openNode(scope protocol.Scope, create bool) (*node, error) {
 			if deadline.Before(probeDeadline) {
 				probeDeadline = deadline
 			}
-			if _, err := current.exchange(current.self, request{Action: servicePing}, probeDeadline); err == nil {
+			ready, err := current.probeService(probeDeadline)
+			if ready {
 				if err := current.requireGroupState(); err != nil {
 					return nil, err
 				}
 				current.local, err = linux.NewTransport(scope)
 				return current, err
+			}
+			if err == nil && !retiring {
+				// The retiring service may still be draining an acknowledged request.
+				deadline = time.Now().Add(liveRPCTimeout)
+				retiring = true
 			}
 		}
 		if !time.Now().Before(deadline) {
@@ -139,6 +147,9 @@ func startService(scope protocol.Scope, directory string, lock *os.File, create 
 		if err := current.save(current.standalone()); err != nil {
 			return nil, err
 		}
+	}
+	if err := current.sealMigration(); err != nil {
+		return nil, err
 	}
 	current.local, err = linux.NewTransport(scope)
 	if err != nil {
@@ -283,10 +294,17 @@ func Stop(scope protocol.Scope) error {
 		return err
 	}
 
-	if _, err := current.callRemote(current.self, request{Action: serviceShutdown}); err != nil {
+	deadline := time.Now().Add(rpcTimeout)
+	connection, err := current.connect(current.self, deadline, true)
+	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(rpcTimeout)
+	_, err = exchangeRPC(connection, request{Action: serviceShutdown})
+	connection.Close()
+	if err != nil {
+		return err
+	}
+	deadline = time.Now().Add(rpcTimeout)
 	for {
 		acquired, err := tryServiceLock(lock)
 		if err != nil || acquired {
@@ -341,28 +359,54 @@ func (n *node) callRemote(to Peer, request request) (reply, error) {
 	if request.Action == "live" {
 		timeout = liveRPCTimeout
 	}
-	return n.exchange(to, request, time.Now().Add(timeout))
-}
-
-func (n *node) exchange(to Peer, request request, deadline time.Time) (reply, error) {
-	if !validPeer(to) {
-		return reply{}, errors.New("invalid control group peer")
-	}
-	config, err := n.tlsConfig(to.Key)
+	connection, err := n.connect(to, time.Now().Add(timeout), false)
 	if err != nil {
 		return reply{}, err
+	}
+	defer connection.Close()
+	return exchangeRPC(connection, request)
+}
+
+func (n *node) probeService(deadline time.Time) (bool, error) {
+	connection, err := n.connect(n.self, deadline, true)
+	if err != nil {
+		return false, err
+	}
+	defer connection.Close()
+
+	// Pick the action on the same connection that identified the protocol.
+	// A separate shutdown connection could land on another launcher's replacement.
+	if connection.ConnectionState().NegotiatedProtocol == legacyGroupALPN {
+		_, err := exchangeRPC(connection, request{Action: serviceShutdown})
+		return false, err
+	}
+	_, err = exchangeRPC(connection, request{Action: servicePing})
+	return err == nil, err
+}
+
+func (n *node) connect(to Peer, deadline time.Time, allowLegacy bool) (*tls.Conn, error) {
+	if !validPeer(to) {
+		return nil, errors.New("invalid control group peer")
+	}
+	config, err := n.channelTLSConfig(to.Key, allowLegacy)
+	if err != nil {
+		return nil, err
 	}
 	dialer := tls.Dialer{Config: config}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	connection, err := dialer.DialContext(ctx, "tcp", to.Address)
 	if err != nil {
-		return reply{}, fmt.Errorf("connect to control group peer: %w", err)
+		return nil, fmt.Errorf("connect to control group peer: %w", err)
 	}
-	defer connection.Close()
 	if err := connection.SetDeadline(deadline); err != nil {
-		return reply{}, err
+		connection.Close()
+		return nil, err
 	}
+	return connection.(*tls.Conn), nil
+}
+
+func exchangeRPC(connection *tls.Conn, request request) (reply, error) {
 	if err := writeRPC(connection, request); err != nil {
 		return reply{}, err
 	}
@@ -414,7 +458,8 @@ func (n *node) serveConnection(connection *tls.Conn, listener net.Listener) {
 	if err := connection.Handshake(); err != nil {
 		return
 	}
-	caller, err := tlsPeerKey(connection.ConnectionState())
+	identity := connection.ConnectionState()
+	caller, err := tlsPeerKey(identity)
 	if err != nil {
 		return
 	}
@@ -437,6 +482,10 @@ func (n *node) serveConnection(connection *tls.Conn, listener net.Listener) {
 			_ = listener.Close()
 		}
 	default:
+		if identity.NegotiatedProtocol == legacyGroupALPN {
+			result.Error = "control group request requires an upgraded client"
+			break
+		}
 		response, err := n.handle(caller, request)
 		result.Reply = response
 		if err != nil {
@@ -447,6 +496,10 @@ func (n *node) serveConnection(connection *tls.Conn, listener net.Listener) {
 }
 
 func (n *node) tlsConfig(expectedKey string) (*tls.Config, error) {
+	return n.channelTLSConfig(expectedKey, expectedKey == "")
+}
+
+func (n *node) channelTLSConfig(expectedKey string, allowLegacy bool) (*tls.Config, error) {
 	n.tlsOnce.Do(func() {
 		if len(n.key) != ed25519.PrivateKeySize {
 			n.tlsErr = errors.New("invalid control group private key")
@@ -470,13 +523,20 @@ func (n *node) tlsConfig(expectedKey string) (*tls.Config, error) {
 		return nil, n.tlsErr
 	}
 
+	protocols := []string{groupALPN}
+	if allowLegacy {
+		protocols = append(protocols, legacyGroupALPN)
+	}
 	config := &tls.Config{
 		MinVersion:             tls.VersionTLS13,
 		MaxVersion:             tls.VersionTLS13,
-		NextProtos:             []string{groupALPN},
+		NextProtos:             protocols,
 		Certificates:           []tls.Certificate{n.tlsCert},
 		SessionTicketsDisabled: true,
 		VerifyConnection: func(state tls.ConnectionState) error {
+			if state.NegotiatedProtocol == legacyGroupALPN && !allowLegacy {
+				return errors.New("control group requires an upgraded peer")
+			}
 			key, err := tlsPeerKey(state)
 			if err != nil {
 				return err
@@ -498,7 +558,7 @@ func (n *node) tlsConfig(expectedKey string) (*tls.Config, error) {
 }
 
 func tlsPeerKey(state tls.ConnectionState) (string, error) {
-	if state.NegotiatedProtocol != groupALPN || len(state.PeerCertificates) != 1 {
+	if (state.NegotiatedProtocol != groupALPN && state.NegotiatedProtocol != legacyGroupALPN) || len(state.PeerCertificates) != 1 {
 		return "", errors.New("invalid control group TLS identity or protocol")
 	}
 	publicKey, ok := state.PeerCertificates[0].PublicKey.(ed25519.PublicKey)

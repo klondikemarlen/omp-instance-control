@@ -2,30 +2,203 @@ package group
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/klondikemarlen/omp-instance-control/cli"
 	"github.com/klondikemarlen/omp-instance-control/linux"
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
-func TestGroupTargetResolutionRejectsAmbiguousAndIncompleteSnapshots(t *testing.T) {
-	first := memberSnapshot{transport: memberTransport{selected: []protocol.Record{{InstanceID: strings.Repeat("a", 32)}}}}
-	second := memberSnapshot{transport: memberTransport{selected: []protocol.Record{{InstanceID: "a" + strings.Repeat("b", 31)}}}}
-	if _, rows := selectMember([]memberSnapshot{first, second}, "a"); len(rows) != 1 || rows[0].ErrorCode != "AMBIGUOUS_INSTANCE" {
-		t.Fatalf("ambiguous group prefix did not fail: %+v", rows)
+func TestGroupTargetResolutionRejectsAmbiguousLaunches(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	first := memberSnapshot{transport: memberTransport{selected: []protocol.Record{{InstanceID: id}}}}
+	second := memberSnapshot{transport: memberTransport{selected: []protocol.Record{{InstanceID: id}}}}
+	for _, target := range []string{"a", id} {
+		if _, rows := selectMember([]memberSnapshot{first, second}, target); len(rows) != 1 || rows[0].ErrorCode != "AMBIGUOUS_INSTANCE" {
+			t.Errorf("ambiguous target %q did not fail: %+v", target, rows)
+		}
 	}
-	second.err = errors.New("peer is offline")
-	if _, rows := selectMember([]memberSnapshot{first, second}, first.transport.selected[0].InstanceID); len(rows) != 2 ||
-		rows[0].ErrorCode != "GROUP_COVERAGE_INCOMPLETE" || rows[1].Status != "unreachable" {
-		t.Fatalf("incomplete group discovery did not fail closed: %+v", rows)
+}
+
+func TestGroupControlWhileTheFounderIsOffline(t *testing.T) {
+	founder, sender := newMember(t), newMember(t)
+	confirmJoin(t, founder, sender)
+	scope := isolatedGroupScope(t)
+	t.Setenv("OMPI_CONTROL_ADDRESS", "127.0.0.1")
+	// The Unix endpoint must fit even when testing.TempDir's test-name prefix does not.
+	runtimeDir, err := os.MkdirTemp("", "ompi-")
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	recipient := startTestControlService(t, scope)
+	confirmJoin(t, sender, recipient)
+
+	record := testGroupRecord(scope.ID, 'a')
+	deliveries := make(chan protocol.Request, 1)
+	serveGroupTestLaunch(t, record, func(command protocol.Request) protocol.Response {
+		switch command.Action {
+		case "status":
+			return protocol.Response{OK: true, Data: &protocol.Data{
+				InstanceID: record.InstanceID,
+				Scope:      record.Scope,
+				PID:        record.PID,
+				CWD:        record.CWD,
+				SessionID:  record.SessionID,
+				State:      "running",
+			}}
+		case "send":
+			select {
+			case deliveries <- command:
+			default:
+				t.Error("launch received an extra message")
+			}
+			return protocol.Response{OK: true, Data: &protocol.Data{
+				State:     "submitted",
+				MessageID: command.RequestID,
+				Delivery:  command.Message.Delivery,
+			}}
+		case "restart-wrapper":
+			return protocol.Response{Error: &protocol.Error{
+				Code:    "SESSION_UNAVAILABLE",
+				Message: "The current session cannot be resumed.",
+			}}
+		default:
+			t.Errorf("unexpected launch operation: %+v", command)
+			return protocol.Response{Error: &protocol.Error{
+				Code:    "UNSUPPORTED_ACTION",
+				Message: "Unexpected launch operation.",
+			}}
+		}
+	})
+	if err := Stop(founder.scope); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("list shows the live launch and missing member", func(t *testing.T) {
+		rows, handled, err := Control(sender.scope, Live{Action: "list"}, nil)
+		if err != nil || !handled {
+			t.Fatalf("group list: handled %v, error %v", handled, err)
+		}
+		if !slices.ContainsFunc(rows, func(row cli.Row) bool {
+			return row.Member == words(recipient.self.Key) && row.InstanceID == record.InstanceID && row.Status == "online"
+		}) || !slices.ContainsFunc(rows, func(row cli.Row) bool {
+			return row.Member == words(founder.self.Key) && row.Status == "unreachable" && row.Record == nil
+		}) {
+			t.Fatalf("list lost the live launch or missing member: %+v", rows)
+		}
+	})
+
+	t.Run("send refuses an apparently unique prefix", func(t *testing.T) {
+		rows, handled, err := Control(sender.scope, Live{Action: "send", Target: "a", Text: "partial target"}, nil)
+		if err != nil || !handled || len(rows) != 2 || rows[0].ErrorCode != "GROUP_COVERAGE_INCOMPLETE" ||
+			rows[1].Member != words(founder.self.Key) || rows[1].Status != "unreachable" {
+			t.Fatalf("prefix did not fail closed: %+v, handled %v, error %v", rows, handled, err)
+		}
+		select {
+		case command := <-deliveries:
+			t.Fatalf("prefix reached the launch: %+v", command)
+		default:
+		}
+	})
+
+	t.Run("send refuses an exact ID not found on reachable peers", func(t *testing.T) {
+		rows, handled, err := Control(sender.scope, Live{Action: "send", Target: strings.Repeat("b", 32), Text: "missing target"}, nil)
+		if err != nil || !handled || len(rows) != 2 || rows[0].ErrorCode != "GROUP_COVERAGE_INCOMPLETE" ||
+			rows[1].Member != words(founder.self.Key) || rows[1].Status != "unreachable" {
+			t.Fatalf("missing launch was not reported with incomplete coverage: %+v, handled %v, error %v", rows, handled, err)
+		}
+	})
+
+	t.Run("full launch ID delivers to the remote peer", func(t *testing.T) {
+		rows, handled, err := Control(sender.scope, Live{Action: "send", Target: record.InstanceID, Text: "peer context"}, nil)
+		if err != nil || !handled || len(rows) != 1 || rows[0].Status != "submitted" || rows[0].Member != words(recipient.self.Key) {
+			t.Fatalf("full launch ID was not delivered: %+v, handled %v, error %v", rows, handled, err)
+		}
+		select {
+		case command := <-deliveries:
+			if command.InstanceID != record.InstanceID || command.ExpectedSessionID != record.SessionID ||
+				command.Conversation != record.Conversation || command.Message.Text != "peer context" || command.Message.Delivery != "followUp" {
+				t.Fatalf("wrong launch, conversation or message: %+v", command)
+			}
+		default:
+			t.Fatal("remote launch did not receive the acknowledged message")
+		}
+	})
+
+	t.Run("restart all distinguishes refusal from missing coverage", func(t *testing.T) {
+		rows, handled, err := Control(sender.scope, Live{Action: "restart", Target: "all"}, nil)
+		if err != nil || !handled || len(rows) != 2 {
+			t.Fatalf("group batch: %+v, handled %v, error %v", rows, handled, err)
+		}
+		if !slices.ContainsFunc(rows, func(row cli.Row) bool {
+			return row.Member == words(recipient.self.Key) && row.ErrorCode == "SESSION_UNAVAILABLE"
+		}) || !slices.ContainsFunc(rows, func(row cli.Row) bool {
+			return row.Member == words(founder.self.Key) && row.Status == "unreachable" && row.Record == nil
+		}) {
+			t.Fatalf("batch lost the launch's refusal or missing member: %+v", rows)
+		}
+	})
+}
+
+func serveGroupTestLaunch(t *testing.T, record protocol.Record, respond func(protocol.Request) protocol.Response) {
+	t.Helper()
+	directory := publishGroupTestRecord(t, record)
+	listener, err := net.Listen("unix", filepath.Join(directory, record.InstanceID+".sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+	})
+
+	go func() {
+		defer close(done)
+		for {
+			connection, err := listener.Accept()
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if err != nil {
+				t.Error(err)
+				return
+			}
+
+			func() {
+				defer connection.Close()
+				if err := connection.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+					t.Error(err)
+					return
+				}
+				var command protocol.Request
+				if err := json.NewDecoder(connection).Decode(&command); err != nil {
+					t.Error(err)
+					return
+				}
+				response := respond(command)
+				response.Version = protocol.Version
+				response.InstanceID = command.InstanceID
+				response.RequestID = command.RequestID
+				if err := json.NewEncoder(connection).Encode(response); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+	}()
 }
 
 func TestGroupBridgeFencesReadsAndRechecksConversationBeforeDelivery(t *testing.T) {
@@ -44,14 +217,7 @@ func TestGroupBridgeFencesReadsAndRechecksConversationBeforeDelivery(t *testing.
 	}
 
 	record := testGroupRecord(scope.ID, 'a')
-	runtimeDir, err := linux.RuntimeRoot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopeDigest := sha256.Sum256([]byte(scope.ID))
-	if err := linux.WritePrivateJSON(filepath.Join(runtimeDir, fmt.Sprintf("%x", scopeDigest[:8]), record.InstanceID+".json"), record); err != nil {
-		t.Fatal(err)
-	}
+	publishGroupTestRecord(t, record)
 
 	query := request{Action: "records", Ticket: nonce(), Revision: s.Roster.Revision, Member: self.Key}
 	n.grants = map[string]*grant{query.Ticket: {target: self.Key, digest: digest(query)}}
@@ -79,17 +245,17 @@ func TestGroupBridgeFencesReadsAndRechecksConversationBeforeDelivery(t *testing.
 }
 
 func TestGroupWithdrawalFencesAnInFlightAdmission(t *testing.T) {
-	home, member := newMember(t), newMember(t)
-	confirmJoin(t, home, member)
-	before := membership(t, home)
-	work := request{Action: "records", Member: member.self.Key, Revision: before.Roster.Revision, Ticket: nonce()}
-	home.grants = map[string]*grant{work.Ticket: {target: home.self.Key, digest: digest(work)}}
+	remaining, departing := newMember(t), newMember(t)
+	confirmJoin(t, remaining, departing)
+	before := membership(t, remaining)
+	work := request{Action: "records", Member: remaining.self.Key, Revision: before.Roster.Revision, Ticket: nonce()}
+	remaining.grants = map[string]*grant{work.Ticket: {target: remaining.self.Key, digest: digest(work)}}
 
-	if err := Withdraw(home.scope, words(member.self.Key), &exchangeDialog{}); err != nil {
+	if err := Withdraw(remaining.scope, words(departing.self.Key), &exchangeDialog{}); err != nil {
 		t.Fatal(err)
 	}
-	if response, err := home.bridge(home.self.Key, work); err == nil || response.Records != nil {
-		t.Fatal("delayed admission succeeded after the member was withdrawn")
+	if response, err := remaining.bridge(remaining.self.Key, work); err == nil || response.Records != nil {
+		t.Fatal("delayed admission from the old revision succeeded after a member was withdrawn")
 	}
 }
 
@@ -155,6 +321,20 @@ func TestGroupRestartCannotConfirmReplacementInDifferentConversation(t *testing.
 	if len(finished.Rows) != 1 || finished.Rows[0].Status != "unknown" || calls.Load() != 1 {
 		t.Fatalf("mismatched live replacement was counted or retried: %+v, calls %d", finished.Rows, calls.Load())
 	}
+}
+
+func publishGroupTestRecord(t *testing.T, record protocol.Record) string {
+	t.Helper()
+	runtimeDir, err := linux.RuntimeRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopeDigest := sha256.Sum256([]byte(record.Scope))
+	directory := filepath.Join(runtimeDir, fmt.Sprintf("%x", scopeDigest[:8]))
+	if err := linux.WritePrivateJSON(filepath.Join(directory, record.InstanceID+".json"), record); err != nil {
+		t.Fatal(err)
+	}
+	return directory
 }
 
 func testGroupRecord(scope string, id rune) protocol.Record {

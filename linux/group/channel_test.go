@@ -147,6 +147,115 @@ func TestControlServiceScopeShutdownLeavesAnotherProfileRunning(t *testing.T) {
 	}
 }
 
+func TestControlServiceReplacesLegacyDaemonWithoutChangingIdentity(t *testing.T) {
+	scope := isolatedGroupScope(t)
+	cleanupControlService(t, scope)
+	directory, err := identityDirectory(scope, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	legacy, err := newIdentity(scope, directory, listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.saveIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	roster := Roster{Revision: nonce(), Members: []Peer{legacy.self}}
+	writeLegacyGroup(t, legacy, legacyState{Home: legacy.self, Roster: roster})
+	lock, err := openServiceLock(directory, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if acquired, err := tryServiceLock(lock); err != nil || !acquired {
+		t.Fatalf("lock legacy service: %v", err)
+	}
+	config, err := legacy.tlsConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.NextProtos = []string{legacyGroupALPN}
+
+	closed := make(chan error, 1)
+	go func() {
+		err := legacy.serve(tls.NewListener(listener, config))
+		_ = lock.Close()
+		closed <- err
+	}()
+	if _, err := legacy.callRemote(legacy.self, request{Action: migrationRoster}); err == nil {
+		t.Fatal("current migration request reached the legacy daemon")
+	}
+
+	type startupResult struct {
+		node *node
+		err  error
+	}
+	started := make(chan startupResult, 2)
+	for range cap(started) {
+		go func() {
+			current, err := openNode(scope, false)
+			started <- startupResult{node: current, err: err}
+		}()
+	}
+	for range cap(started) {
+		result := <-started
+		if result.err != nil || result.node == nil {
+			t.Errorf("opening the replacement: %v", result.err)
+			continue
+		}
+		current := result.node
+		saved, err := current.load()
+		if err != nil || current.self != legacy.self || !sameRoster(saved.Roster, roster) {
+			t.Errorf("upgrade changed the identity or roster: %+v, %v", saved.Roster, err)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.callRemote(legacy.self, request{Action: servicePing}); err != nil {
+		t.Fatalf("upgrade probe stopped the replacement: %v", err)
+	}
+}
+
+func TestControlServiceRefusesLegacyGroupRequestsButAnswersSelfPing(t *testing.T) {
+	current := startTestControlService(t, isolatedGroupScope(t))
+	config, err := current.channelTLSConfig(current.self.Key, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.NextProtos = []string{legacyGroupALPN}
+	dialer := net.Dialer{Timeout: time.Second}
+
+	for _, action := range []string{servicePing, "roster", migrationRoster} {
+		connection, err := tls.DialWithDialer(&dialer, "tcp", current.self.Address, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := connection.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			_ = connection.Close()
+			t.Fatal(err)
+		}
+		_, err = exchangeRPC(connection, request{Action: action})
+		_ = connection.Close()
+		if action == servicePing {
+			if err != nil {
+				t.Fatalf("legacy self ping failed: %v", err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "requires an upgraded client") {
+			t.Fatalf("legacy %s was not rejected as incompatible: %v", action, err)
+		}
+	}
+}
+
 func TestControlChannelRejectsSubstitutedServerKey(t *testing.T) {
 	current := startTestControlService(t, isolatedGroupScope(t))
 	stranger := foreignControlIdentity(t, current.self.Address)

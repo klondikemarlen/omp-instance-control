@@ -20,8 +20,8 @@ import (
 
 const restartUsage = "ompi control restart ID|all [now] [--profile NAME] [--json]"
 const restartHelp = "Usage: " + restartUsage + `
-  ID may be a unique lowercase hexadecimal prefix.
-  After pairing, ID and all select across the entire private group.
+  ` + launchIDHelp + `
+  If peers are unreachable, all restarts reachable targets and reports incomplete coverage.
   Without now, OMP settles active and queued work without sending a message,
   then replaces the native ompi wrapper and OMP. Explicit exit suppresses relaunch.
   With now, the same wrapper interrupts and reloads OMP and its plugins,
