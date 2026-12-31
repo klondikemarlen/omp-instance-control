@@ -40,9 +40,8 @@ export async function runGroupPairing(ctx, operation, target, scope, launch, key
   try {
     if (operation === "join") {
       stopListening = ctx.ui.onTerminalInput((data) => {
-        if (reviewing || dialog.signal.aborted || !keybindings.matches(data, "app.clear")) {
-          return undefined
-        }
+        if (reviewing || dialog.signal.aborted) return undefined
+        if (data !== "\u0003" && !keybindings.matches(data, "app.clear")) return undefined
 
         if (!interrupted) {
           interrupted = child.kill("SIGINT")
