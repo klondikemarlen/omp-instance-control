@@ -1,3 +1,9 @@
+omp-instance-control (7.0.1) resolute; urgency=medium
+
+  * Explain existing membership and administrator requirements on join.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Thu, 31 Dec 2026 09:45:00 -0700
+
 omp-instance-control (7.0.0) resolute; urgency=medium
 
   * Pair profiles by running join USER@HOST on each side.

@@ -56,6 +56,8 @@ Check `ompi control version` on both sides and use `ompi control help join` for 
 
 **Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
 
+**Already paired?** Upgrading from ompi 6 to 7 keeps your membership. Compare the other profile's `ompi control identity` fingerprint with the members in `ompi control list`. If it matches, skip `join`. Only the enrolled administrator of each existing group can pair it with another profile.
+
 Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin. The private service starts on demand and stays up independently of OMP. After reboot, launch ompi or run `ompi control list` on the home and each participating profile.
 
 After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. If the home is down, use full local launch IDs; ambiguous or incomplete lookups cannot identify remote targets. Cleanup, restore and recovery stay local. See the [pairing and recovery diagrams](_Design/control-group/README.md).
