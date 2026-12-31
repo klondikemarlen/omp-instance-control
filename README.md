@@ -50,7 +50,7 @@ Start a fresh OMP process afterward. This adds peer controls, not an endpoint or
 
 ## Pair Trusted Profiles
 
-Check `ompi control version` on both sides. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). For **ompi 7**, follow the [reciprocal join guide](_Design/control-group/README.md#pair-two-accounts-on-one-screen). Do not mix versions during pairing. Existing groups do not need to pair again.
+Check `ompi control version` on both sides and use `ompi control help join` for the installed pairing procedure. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). Do not mix versions during pairing.
 
 **Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
 
