@@ -16,12 +16,13 @@ flowchart TB
     review --> prepare{"Did every service<br/>prepare and freeze?"}
     prepare -->|Yes| commit["A durably records commit"]
     prepare -->|No| abort["A durably records abort"]
-    commit --> group["One group · same roster at every profile<br/>Equal rights · no permanent coordinator"]
+    commit --> apply["Each peer learns the decision from A<br/>and applies the new roster locally"]
+    apply -->|All have applied| group["One group · same roster at every profile<br/>Equal rights · no permanent coordinator"]
     abort --> unchanged["Both rosters stay unchanged"]
-    prepare -.-> recovery["Prepared but decision unknown?<br/>Stay frozen and ask pinned A"]
+    prepare -.-> recovery["Still frozen? Reconnect to A<br/>and run list on each affected profile"]
     classDef member fill:#ffffff,stroke:#64748b,color:#172a42
     classDef decision fill:#203856,stroke:#203856,color:#ffffff
     classDef joined fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
-    class desktop,laptop,unchanged,recovery member
+    class desktop,laptop,apply,unchanged,recovery member
     class review,prepare,commit,abort decision
     class group joined
