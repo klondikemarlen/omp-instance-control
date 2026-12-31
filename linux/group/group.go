@@ -308,8 +308,8 @@ func Start(scope protocol.Scope) error {
 	return n.migrate()
 }
 
-// Control returns handled=false only for a local operation. An unavailable
-// membership must never turn a group batch into an apparently successful local one.
+// Control returns handled=false for local operations. Include any returned
+// coverage warning alongside the local restart results.
 func Control(scope protocol.Scope, action Live, progress func([]cli.Row) bool) ([]cli.Row, bool, error) {
 	n, err := openNode(scope, false)
 	if err != nil {
@@ -342,9 +342,17 @@ func Control(scope protocol.Scope, action Live, progress func([]cli.Row) bool) (
 	}
 }
 
-// Only full local launch IDs are safe without a complete prefix search.
+// A local snapshot needs no group lookup, but a prefix could match a remote launch.
 // Never fall back after submitting a mutation: it may already be accepted.
 func localOnly(scope protocol.Scope, action Live, cause error) ([]cli.Row, bool, error) {
+	if action.Action == "restart" && action.Target == "all" {
+		message := "Local profile only. Group unavailable; check ompi control list."
+		if errors.Is(cause, errMigrationNeeded) {
+			message = "Local profile only. Group upgrade pending; run ompi control list on the upgraded former home."
+		}
+		return []cli.Row{{Member: "group", Status: "unreachable", ErrorCode: "GROUP_COVERAGE_INCOMPLETE", Error: message}}, false, nil
+	}
+
 	local, err := linux.NewTransport(scope)
 	if err != nil {
 		return nil, true, err

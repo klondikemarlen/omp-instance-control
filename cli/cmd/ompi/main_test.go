@@ -309,7 +309,7 @@ func TestNativeRestartInsideVerifiedLaunchReturnsAcceptance(t *testing.T) {
 			code, err := runRestart(transport, scope, restartSelection{
 				instanceID:  instanceID,
 				isEmergency: scenario.isEmergency,
-			}, true)
+			}, true, nil)
 			if err != nil || code != 0 || transport.requested != scenario.action {
 				t.Fatalf("inside launch, %s returned code %d, error %v, last request %q", scenario.action, code, err, transport.requested)
 			}
@@ -338,7 +338,7 @@ func TestNativeRestartJSONReportsExplicitExitAsCompleted(t *testing.T) {
 	defer func() { os.Stdout = originalStdout }()
 	os.Stdout = output
 
-	code, err := runRestart(transport, scope, restartSelection{instanceID: record.InstanceID}, true)
+	code, err := runRestart(transport, scope, restartSelection{instanceID: record.InstanceID}, true, nil)
 	if err != nil || code != 0 {
 		t.Fatalf("explicit exit returned code %d, error %v", code, err)
 	}

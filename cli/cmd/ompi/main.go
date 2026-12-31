@@ -308,8 +308,13 @@ func runControlAction(args []string) (int, error) {
 		return 0, err
 	}
 	if groupAware {
-		if _, err := os.Stat(filepath.Join(scope.AgentDir, "ompi-control", scope.ID, "state.json")); err != nil {
-			return 1, errors.New("private control identity unavailable for this profile")
+		directory := filepath.Join(scope.AgentDir, "ompi-control", scope.ID)
+		if _, err := os.Stat(filepath.Join(directory, "state.json")); err != nil {
+			// An existing identity with missing state still needs the local-only warning.
+			_, identityErr := os.Stat(filepath.Join(directory, "identity.json"))
+			if !restartTarget.all || identityErr != nil {
+				return 1, errors.New("private control identity unavailable for this profile")
+			}
 		}
 	}
 	recordCLIUsage(action, scope, *profile)
@@ -381,7 +386,7 @@ func runControlAction(args []string) (int, error) {
 		}
 		return printSendRow(row, *jsonOutput), nil
 	}
-	return runRestart(transport, scope, restartTarget, *jsonOutput)
+	return runRestart(transport, scope, restartTarget, *jsonOutput, groupResult)
 }
 
 func parseRestartTarget(positionals []string) (restartSelection, error) {

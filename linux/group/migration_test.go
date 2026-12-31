@@ -10,6 +10,31 @@ import (
 	"github.com/klondikemarlen/omp-instance-control/linux"
 )
 
+func TestPendingMigrationAllowsLocalBatchButNotPrefixSelection(t *testing.T) {
+	home := newMember(t)
+	follower := newMember(t)
+	sealLegacyGroup(t, follower, legacyState{Home: home.self})
+	if err := Stop(home.scope); err != nil {
+		t.Fatal(err)
+	}
+	record := testGroupRecord(follower.scope.ID, 'a')
+	publishGroupTestRecord(t, record)
+
+	for _, now := range []bool{false, true} {
+		rows, handled, err := Control(follower.scope, Live{Action: "restart", Target: "all", Now: now}, nil)
+		if err != nil || handled || len(rows) != 1 || rows[0].Status != "unreachable" ||
+			rows[0].Member != "group" || rows[0].ErrorCode != "GROUP_COVERAGE_INCOMPLETE" {
+			t.Fatalf("expected a local batch with a group warning, now=%v: %+v, handled %v, error %v", now, rows, handled, err)
+		}
+	}
+	if _, handled, err := Control(follower.scope, Live{Action: "restart", Target: "a"}, nil); !handled || err == nil {
+		t.Fatalf("incomplete discovery allowed a prefix: handled %v, error %v", handled, err)
+	}
+	if _, err := follower.load(); !errors.Is(err, errMigrationNeeded) {
+		t.Fatalf("local restart changed the pending membership: %v", err)
+	}
+}
+
 func TestMigrationImportsOnlyAfterPinnedAuthoritySealsAndKeepsRoster(t *testing.T) {
 	authority := migrationTestNode(t)
 	follower := migrationTestNode(t)
