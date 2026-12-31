@@ -8,7 +8,7 @@ Use ompi 7 on both sides. Replace `workstation` with the local hostname or `loca
 
 For different machines, first configure the [private routes](#connections-and-withdrawal). Both accounts need existing noninteractive OpenSSH access to the other with verified host keys and permission to run the matching `ompi` on the noninteractive SSH `PATH`. This login access is broader than group control. SSH introduces the profiles; it does not carry ongoing traffic.
 
-On workstation, Alice runs `ompi control join bob@workstation` and leaves the command running. Bob runs `ompi control join alice@workstation` and reviews the proposed membership. Alice returns to her terminal and approves the same result. Both commands must remain open during pairing.
+On workstation, Alice runs `ompi control join bob@workstation` and leaves the command running. Within 15 minutes, Bob runs `ompi control join alice@workstation`, checks the proposed administrator and full membership, and approves in his terminal. Only then does Alice return to her terminal to check and approve the same membership. Keep both commands open until they finish, then check `ompi control list` on each side.
 
 ![Both accounts name each other. Bob reviews first, then Alice. Bob prepares the change and Alice records the decision.](join.png)
 
