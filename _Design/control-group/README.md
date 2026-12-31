@@ -48,7 +48,9 @@ A prepared service freezes conflicting membership changes and cross-profile admi
 
 **A missing confirmation is not a rollback.** Do not repeat a join or withdrawal while its outcome is unknown.
 
-1. Restore the initiating service and its private routes. Run `ompi control list` on the initiating profile and, for a join, on the other operator's profile. If the command reported that membership changed, the decision is already committed. Seeing the new roster on both sides does not mean every peer has applied it.
+`membership changed; run list on each unconfirmed profile` means the change committed but not every profile confirmed it. By contrast, `membership changed; check list before retrying` means a repeat join could not verify the current roster. It does **not** confirm a commit.
+
+1. Restore the initiating service and its private routes. Run `ompi control list` on the initiating profile and, for a join, on the other operator's profile. Seeing the new roster on both sides does not mean every peer has applied it.
 2. Run `ompi control list` on each unconfirmed profile so it can retrieve and apply the decision. If the final acknowledgement was lost or the list of affected peers is unavailable, check **every profile in the reviewed union**, including those whose operators did not approve the join themselves. For an interrupted withdrawal, check every remaining profile.
 3. Verify the resulting rosters before retrying. If the decision is still pending, keep the initiating service available and check again after the proposal expires. Only that service can abort an expired, undecided change. Local-only results or an unreachable service do not establish the outcome.
 
