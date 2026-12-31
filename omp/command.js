@@ -44,6 +44,8 @@ const RESTORE_SAVE_COMPLETIONS = ["--instance", "--profile"]
 const RESTORE_HISTORY_COMPLETIONS = ["--json", "--profile"]
 
 const SEND_COMPLETIONS = ["--profile", "--json"]
+const LAUNCH_ID_HELP =
+  "Use a full launch ID when discovery is incomplete; otherwise a unique lowercase hexadecimal prefix is enough."
 
 function isMainTerminal(ctx) {
   return ctx.agent.kind === "main" && ctx.mode === "tui"
@@ -621,9 +623,9 @@ export function registerOmpiCommand(
               "Usage: /ompi COMMAND",
               "list                 Show private-group members and participating terminals",
               "identity             Show this profile's identity",
-              "join USER@HOST       Join a private group by reciprocal invitation",
+              "join USER@HOST       Pair or merge private groups by reciprocal invitation",
               "leave                Withdraw this profile from its private group",
-              "revoke WORDS         Withdraw another member as group administrator",
+              "revoke WORDS         Withdraw another member by fingerprint",
               "restart [ID|all] [now]  Restart this terminal, one peer, or all in scope",
               "send ID MESSAGE      Queue a follow-up message for a peer",
               "steer ID MESSAGE     Redirect a peer's active work with a message",
@@ -638,22 +640,23 @@ export function registerOmpiCommand(
             list: ["Usage: /ompi list [--profile NAME] [--json]"],
             send: [
               "Usage: /ompi send [--profile NAME] [--json] ID MESSAGE",
-              "ID may be a unique 1-32 character lowercase hexadecimal instance-ID prefix.",
+              LAUNCH_ID_HELP,
               "Options precede ID. Everything after ID is literal text, not shell syntax.",
               "Send queues a follow-up behind current work; idle delivery starts a turn.",
               "Submitted means handed to OMP's message API, not processed or completed.",
             ],
             steer: [
               "Usage: /ompi steer [--profile NAME] [--json] ID MESSAGE",
-              "ID may be a unique 1-32 character lowercase hexadecimal instance-ID prefix.",
+              LAUNCH_ID_HELP,
               "Options precede ID. Everything after ID is literal text, not shell syntax.",
               "Steer redirects active work; idle delivery starts a turn.",
               "Submitted means handed to OMP's message API, not processed or completed.",
             ],
             restart: [
               "Usage: /ompi restart [ID|all] [now] [--profile NAME] [--json]",
-              "ID may be a unique 1-32 character lowercase hexadecimal instance-ID prefix.",
+              LAUNCH_ID_HELP,
               "With no target, select only this terminal.",
+              "If peers are unreachable, all restarts reachable targets and reports incomplete coverage.",
               "Without now, OMP settles active and queued work without sending a message, then replaces the native wrapper and OMP. Explicit exit suppresses relaunch.",
               "With now, the same wrapper interrupts and reloads OMP and its plugins, then continues the unfinished request. Unsaved work may be lost.",
               "Ctrl-C in a restart progress view stops observation only.",

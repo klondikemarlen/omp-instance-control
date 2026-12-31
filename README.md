@@ -54,13 +54,15 @@ Start a fresh OMP process afterward. This adds peer controls, not an endpoint or
 
 Check `ompi control version` on both sides and use `ompi control help join` for the installed pairing procedure. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). Do not mix versions during pairing.
 
-**Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
+**Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority. Before upgrading, check the [changelog](CHANGELOG.md) for changes to membership permissions.
 
-**Already paired?** Upgrading from ompi 6 to 7 keeps your membership. Compare the other profile's `ompi control identity` fingerprint with the members in `ompi control list`. If it matches, skip `join`. Only the enrolled administrator of each existing group can pair it with another profile.
+**Already paired?** Run `ompi control list` from a reachable, current member. Use the other profile's `ompi control identity` fingerprint to identify it. If it is reachable with a live session or shown as `empty`, skip `join`. A fingerprint alone does not confirm access. If the result is uncertain, restore connectivity and check both sides before pairing again.
 
-Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin. The private service starts on demand and stays up independently of OMP. After reboot, launch ompi or run `ompi control list` on the home and each participating profile.
+Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin. The private service starts on demand and stays up independently of OMP. After reboot, launch `ompi` or run `ompi control list` on each participating profile.
 
-After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. If the home is down, use full local launch IDs; ambiguous or incomplete lookups cannot identify remote targets. Cleanup, restore and recovery stay local. See the [pairing and recovery diagrams](_Design/control-group/README.md).
+After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. Cleanup, restore and recovery stay local.
+
+**On ompi 7**, only the enrolled administrator of each existing group can pair it with another profile. After reboot, also run `ompi control list` on the group home, even if that profile has left. See the [ompi 7 pairing and recovery diagrams](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/_Design/control-group/README.md).
 
 ## Usage
 
@@ -104,7 +106,9 @@ Ordinary restart injects no preparation or continuation messages and needs no mo
 
 Restart rejects a missing, non-directory, or inaccessible working directory without closing OMP. A restart waiting for transcript persistence checks the directory again before requesting shutdown. These checks do not eliminate filesystem or executable failures after shutdown has begun.
 
-The default list groups peers by working directory. Each row shows a short launch ID, state, and live session title when available; unreachable peers retain a concise failure reason. Use `--json` for full IDs, paths, versions, and restart history. A short ID from the list or status line can select a peer: `ompi control restart 906e493e` or `/ompi restart 906e493e`. A lowercase hexadecimal prefix must match exactly one registration in the scope, including stale registrations. Launch IDs change after relaunch; they are not conversation IDs.
+The default list groups peers by working directory. Each row shows a short launch ID, state, and live session title when available; unreachable peers retain a concise failure reason. Use `--json` for full IDs, paths, versions, and restart history. A short ID from the list or status line can select a peer: `ompi control restart 906e493e` or `/ompi restart 906e493e`. A lowercase hexadecimal prefix is allowed only with complete discovery and must match exactly one registration in the scope, including stale registrations. Launch IDs change after relaunch; they are not conversation IDs.
+
+**Incomplete discovery on ompi 7:** If the home responds but cannot discover every member, it refuses `send`, `steer` and single-target `restart` even for a reachable target's full ID. Restore the missing services and routes, then check `ompi control list` again. If the home itself is unavailable before submission, you can still target a local launch by its full ID. An unknown outcome after submission is not a local retry: check the target before repeating the command.
 
 `data.sendContext` in list JSON reports the online child's loaded Send Context version and routing protocol, not the installed package or OMP version. The adapter emits `null` when health metadata is unavailable; older status payloads remain unchanged. Read-only `/health` queries do not claim focus, send prompts, invoke `/ide`, or restart sessions.
 
@@ -175,7 +179,7 @@ Restart targets are positional: omit the target inside OMP for the invoking mana
 
 Inside OMP, peer restart waits with animated, themed progress, elapsed time, and Ctrl-C cancellation. If the invoking session accepted restart or its acknowledgement is unknown, the command returns immediately with results for the snapshot: waiting for its own relaunch would prevent shutdown. If it refused, the command still watches accepted peers. The same applies to shell tools running inside a selected session. The former `--no-wait` flag is rejected; it is not an alias for `now`.
 
-Autocomplete offers actions, launch IDs in the selected profile's group, pending join fingerprints, revocation targets and saved recovery names. List the selected profile to refresh its targets. Bash delegates ordinary OMP completion outside `control` without changing the separate `omp` registration.
+Autocomplete offers actions, launch IDs in the selected profile's group and saved recovery names. List the selected profile to refresh its targets. On ompi 7, only the group home supplies fingerprints for `revoke`. Bash delegates ordinary OMP completion outside `control` without changing the separate `omp` registration.
 
 `restart all` selects a snapshot of the current group. Replacement instances do not receive the old request. Select another starting profile explicitly with control-command `--profile`; use the same `PI_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` as its participating launchers. Named profiles ignore `PI_CODING_AGENT_DIR`, as OMP does.
 

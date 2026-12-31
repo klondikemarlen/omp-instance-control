@@ -10,17 +10,17 @@ config:
 ---
 sequenceDiagram
     participant C as Controller
-    participant H as Group home
-    participant B as Target bridge
+    participant A as Invoking service
+    participant B as Receiving service
     participant O as OMP adapter
-    C->>H: send or steer<br/>ID and text
-    Note over H,B: Check membership.<br/>Read all profiles' registrations.<br/>Require one matching launch.
-    H->>B: Selected launch, conversation,<br/>message and one-use ticket
-    B->>H: Redeem ticket for this request
-    H-->>B: Admit at current roster revision
+    C->>A: send or steer<br/>ID and text
+    Note over A,B: Discover reachable launches.<br/>Require one match.<br/>Use full ID if discovery is incomplete.
+    A->>B: Launch, conversation, message<br/>and one-use ticket
+    B->>A: Redeem this exact request
+    A-->>B: Admit at matching roster revision
     Note over B,O: Recheck the launch.<br/>Stop on a session switch.
     B->>O: Private Unix socket
     O->>O: Check session<br/>Call pi.sendMessage
     O-->>B: submitted
-    B-->>H: Correlated reply
-    H-->>C: Message ID and delivery mode
+    B-->>A: Correlated reply
+    A-->>C: Message ID and delivery mode

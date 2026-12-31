@@ -13,7 +13,7 @@ type Suggestions struct {
 }
 
 // SuggestionsFor reads only existing identities. Never start a service or
-// follow an unconfirmed redirect or pending decision during completion.
+// migrate state or settle a pending decision during completion.
 func SuggestionsFor(scope protocol.Scope, kind string) (Suggestions, error) {
 	out := Suggestions{Members: []string{}, Targets: []string{}}
 	n, err := readNode(scope)
@@ -28,32 +28,19 @@ func SuggestionsFor(scope protocol.Scope, kind string) (Suggestions, error) {
 	if !out.Linked || s.frozen() {
 		return out, nil
 	}
-	if s.Home == n.self {
-		for _, p := range s.Roster.Members {
-			if p != n.self {
-				out.Members = append(out.Members, words(p.Key))
-			}
+	for _, p := range s.Roster.Members {
+		if p != n.self {
+			out.Members = append(out.Members, words(p.Key))
 		}
 	}
 	if kind == "members" {
-		return out, nil
-	}
-	if s.Home != n.self {
-		result, err := n.callRemote(s.Home, request{Action: "roster"})
-		if err != nil || !result.Roster.contains(n.self.Key) {
-			return out, unavailable
-		}
-		s.Roster = result.Roster
-	}
-	if !s.Roster.contains(n.self.Key) {
-		out.Linked = false
 		return out, nil
 	}
 	action := "targets"
 	if kind == "running" {
 		action = "list"
 	}
-	result, err := n.callRemote(s.Home, request{Action: "live", Revision: s.Roster.Revision, Live: Live{Action: action}})
+	result, err := n.callRemote(n.self, request{Action: "live", Revision: s.Roster.Revision, Live: Live{Action: action}})
 	if err != nil {
 		return out, err
 	}

@@ -27,12 +27,17 @@ const groupHelp = `Usage:
   ompi control leave [--profile NAME]
   ompi control revoke [--profile NAME] WORDS
 
-Run join on both sides, each naming the other side's USER@HOST. The first
-side waits up to 15 minutes and remains the group home. Both sides confirm.
+Run join on both sides, each naming the other side's USER@HOST. The first side
+waits up to 15 minutes. Only the two operators confirm the same combined roster.
+An authenticated reciprocal join of already-connected profiles succeeds unchanged.
 Remote joins require strict noninteractive SSH in both directions.
-Joining gives every member live control, including restart all.
-Leave withdraws your profile permanently. Revoke withdraws another member as
-administrator. Use list for member names. Both departures require fresh pairing.
+
+All members can pair, merge groups and control participating terminals.
+Leave withdraws your profile. Revoke withdraws any other member by its
+fingerprint (see list), even if it is offline. Confirm each withdrawal;
+returning requires fresh pairing. To merge groups or leave, all member
+services must be reachable, including yours. Only revoke can proceed
+without the member being removed.
 `
 
 type groupDialog struct {

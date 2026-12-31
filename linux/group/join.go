@@ -24,12 +24,6 @@ func Join(scope protocol.Scope, target string, ui Dialog) error {
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(s.Roster.Members, s.Home) {
-		return fmt.Errorf("the administrator (%s) left this group; no member can add profiles", words(s.Home.Key))
-	}
-	if s.Home != n.self {
-		return fmt.Errorf("this profile already belongs to a group; check ompi control list before pairing again. Only the administrator (%s) can add profiles", words(s.Home.Key))
-	}
 	stream, first, expected, err := rendezvous(address, n.self, ui)
 	if err != nil {
 		return err
@@ -41,7 +35,7 @@ func Join(scope protocol.Scope, target string, ui Dialog) error {
 	if err := n.joinStream(stream, first, expected, s, target, ui); err != nil {
 		return fmt.Errorf("join with %s: %w", target, err)
 	}
-	return ui.Info("Connected. Use list to view the group.")
+	return nil
 }
 
 // The account transport authenticates the public endpoints. Use the same
@@ -56,8 +50,8 @@ func (n *node) joinStream(stream net.Conn, first bool, expected Peer, s state, t
 	if err := readRPC(stream, &remote); err != nil {
 		return err
 	}
-	if !validPeer(remote) || expected != (Peer{}) && expected != remote || s.Roster.contains(remote.Key) {
-		return errors.New("unexpected or already enrolled profile")
+	if !validPeer(remote) || expected != (Peer{}) && expected != remote || remote.Key == n.self.Key {
+		return errors.New("unexpected profile")
 	}
 	if !first {
 		if err := writeRPC(stream, n.self); err != nil {
@@ -86,89 +80,118 @@ func (n *node) joinStream(stream net.Conn, first bool, expected Peer, s state, t
 		return fmt.Errorf("check the other profile's private control route: %w", err)
 	}
 	route.Close()
+	var other Roster
 	if first {
-		return n.hostJoin(channel, s, remote, target, ui)
+		if err := writeRPC(channel, s.Roster); err != nil {
+			return err
+		}
 	}
-	return n.acceptJoin(channel, s, remote, target, ui)
-}
-
-func reviewJoin(ui Dialog, target string, home, joining Peer, left, right Roster) error {
-	if !slices.Contains(left.Members, home) || !slices.Contains(right.Members, joining) {
+	if err := readRPC(channel, &other); err != nil {
+		return fmt.Errorf("cannot confirm membership: %w", err)
+	}
+	if !validRoster(other) || !slices.Contains(other.Members, remote) {
 		return denied
 	}
-	if _, err := union(left, right); err != nil {
+	if !first {
+		if err := writeRPC(channel, s.Roster); err != nil {
+			return err
+		}
+	}
+	if sameRoster(s.Roster, other) {
+		current, err := n.load()
+		if err != nil || current.frozen() || !sameRoster(current.Roster, other) {
+			return errors.New("membership changed; check list before retrying")
+		}
+		return ui.Info("Already connected. Use list to view the group.")
+	}
+
+	p := change{Coordinator: n.self, Partner: remote, Left: s.Roster, Right: other}
+	if !first {
+		p.Coordinator, p.Partner = remote, n.self
+		p.Left, p.Right = other, s.Roster
+	}
+	if err := n.approveJoin(channel, first, target, ui, &p); err != nil {
 		return err
 	}
-	return ui.Confirm("Pair with " + target + "?\nHome and administrator: " + words(home.Key) + "\nExisting members:" + members(left) + "\nJoining members:" + members(right) + "\nAllow all members to list, send, steer and restart all sessions?")
+	return ui.Info("Connected. Use list to view the group.")
 }
 
-type joinDecision struct {
-	Attempt string
+// Both operators review the same ordered union. Only the attempt identifier
+// and deadline cross the stream after approval; neither can replace a roster.
+type joinAttempt struct {
+	ID      string
+	Expires int64
 }
 
-func (n *node) hostJoin(channel net.Conn, s state, remote Peer, target string, ui Dialog) error {
-	if err := writeRPC(channel, s.Roster); err != nil {
+type joinApproval struct{ Approved bool }
+type joinPrepared struct{ Digest [32]byte }
+type joinReceipt struct{ Attempt string }
+
+func (n *node) approveJoin(channel net.Conn, first bool, target string, ui Dialog, p *change) error {
+	p.ID = nonce()
+	if _, err := p.result(); err != nil {
 		return err
 	}
-	var joining Roster
-	if err := readRPC(channel, &joining); err != nil {
-		return fmt.Errorf("other side did not approve: %w", err)
+	if first {
+		var approval joinApproval
+		if err := readRPC(channel, &approval); err != nil || !approval.Approved {
+			return errors.New("other side did not approve")
+		}
 	}
-	if err := reviewJoin(ui, target, n.self, remote, s.Roster, joining); err != nil {
+	prompt := "Pair with " + target + "?\nExisting members:" + members(p.Left) + "\nJoining members:" + members(p.Right) +
+		"\nAllow every member to add or revoke profiles and list, send, steer and restart all sessions?"
+	if err := ui.Confirm(prompt); err != nil {
 		return err
 	}
-	p := &exchange{
-		Stage: "approved", Local: s.Roster, Remote: joining,
-		Offer: joinEndpoint{Version: 2, Peer: n.self, ID: nonce(), Expires: time.Now().Add(15 * time.Minute).Unix()},
-		Reply: joinEndpoint{Peer: remote, ID: nonce()},
+	if !first {
+		return n.acceptJoin(channel, p)
 	}
-	if err := n.recordApproval(s, p); err != nil {
-		return err
-	}
-	if err := writeRPC(channel, p); err != nil {
-		return err
-	}
-	var receipt joinDecision
-	readErr := readRPC(channel, &receipt)
-	current, err := n.load()
+
+	p.Expires = time.Now().Add(joinWait).Unix()
+	err := n.coordinate(p, func() error {
+		if err := writeRPC(channel, joinAttempt{p.ID, p.Expires}); err != nil {
+			return err
+		}
+		var prepared joinPrepared
+		if err := readRPC(channel, &prepared); err != nil || prepared.Digest != p.digest() {
+			return errors.New("other group could not prepare; check all member services and private routes")
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	decision := current.Decisions[p.Reply.ID]
-	if !decision.Committed || decision.Peer != remote.Key {
-		return errors.New("merge not confirmed; check list before retrying")
-	}
-	if readErr != nil || receipt.Attempt != p.Reply.ID {
-		return errors.New("group joined but remote acknowledgement missing; check list on both sides")
+	if err := writeRPC(channel, joinReceipt{Attempt: p.ID}); err != nil {
+		return errors.New("group joined but acknowledgement failed; check list on both sides")
 	}
 	return nil
 }
 
-func (n *node) acceptJoin(channel net.Conn, s state, home Peer, target string, ui Dialog) error {
-	var existing Roster
-	if err := readRPC(channel, &existing); err != nil {
+func (n *node) acceptJoin(channel net.Conn, p *change) error {
+	if err := writeRPC(channel, joinApproval{Approved: true}); err != nil {
 		return err
 	}
-	if err := reviewJoin(ui, target, home, n.self, existing, s.Roster); err != nil {
+	var attempt joinAttempt
+	if err := readRPC(channel, &attempt); err != nil {
+		return fmt.Errorf("other side did not approve or could not prepare: %w", err)
+	}
+	p.ID, p.Expires = attempt.ID, attempt.Expires
+	if err := n.prepare(n.self.Key, p); err != nil {
 		return err
 	}
-	if err := writeRPC(channel, s.Roster); err != nil {
+	if err := n.preparePeers(p, p.Right); err != nil {
 		return err
 	}
-	var p exchange
-	if err := readRPC(channel, &p); err != nil {
-		return fmt.Errorf("other side did not approve: %w", err)
-	}
-	if p.Offer.Version != 2 || p.Offer.Peer != home || p.Reply.Peer != n.self || !lowerHex(p.Reply.ID, 48) || !sameRoster(p.Local, existing) || !sameRoster(p.Remote, s.Roster) {
-		return denied
-	}
-	p.Stage = "prepared"
-	p.Local, p.Remote = s.Roster, existing
-	if err := n.recordApproval(s, &p); err != nil {
+	if err := writeRPC(channel, joinPrepared{Digest: p.digest()}); err != nil {
 		return err
 	}
-	if err := n.settle(&p, "commit"); err != nil {
-		return err
+	var receipt joinReceipt
+	if err := readRPC(channel, &receipt); err != nil || receipt.Attempt != p.ID {
+		return errors.New("join outcome unconfirmed; check list before retrying")
 	}
-	return writeRPC(channel, joinDecision{Attempt: p.Reply.ID})
+	s, err := n.load()
+	if err != nil || !s.Decisions[p.ID].Committed {
+		return errors.New("membership decision pending; check list before retrying")
+	}
+	return nil
 }

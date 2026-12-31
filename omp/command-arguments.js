@@ -12,16 +12,20 @@ export const PAIRING_HELP = {
   join: [
     "Usage: /ompi join USER@HOST [--profile NAME]",
     "Run join on both sides, each naming the other side's USER@HOST.",
-    "The first side waits up to 15 minutes and remains the group home. Both sides confirm.",
+    "The first side waits up to 15 minutes. Only the two operators confirm the same combined roster.",
+    "Any member can pair. Merging rosters requires all member services to be reachable.",
+    "An authenticated reciprocal join of already-connected profiles succeeds unchanged.",
     "Remote joins require strict noninteractive SSH in both directions.",
   ],
   leave: [
     "Usage: /ompi leave [--profile NAME]",
-    "Withdraw this profile permanently without closing its local sessions.",
+    "Confirm withdrawal of this profile without closing its local sessions.",
+    "All services, including yours, must be reachable. Returning requires fresh pairing.",
   ],
   revoke: [
     "Usage: /ompi revoke WORDS [--profile NAME]",
-    "Permanently withdraw a member as group administrator.",
+    "Confirm withdrawal of any other member by its fingerprint from list, even if it is offline.",
+    "All remaining services must be reachable. Returning requires fresh pairing.",
   ],
 }
 

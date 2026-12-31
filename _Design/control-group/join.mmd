@@ -11,21 +11,25 @@ config:
 flowchart TB
     a["Alice · join bob@workstation<br/>Keep the command open"]
     b["Bob · join alice@workstation"]
-    review["Bob reviews Alice's home and<br/>the entire combined membership"]
-    back["Alice reviews the same membership"]
-    prepared["Bob's home prepares and freezes<br/>until Alice's decision is known"]
-    commit["Alice's home records the merge<br/>Enable group controls"]
+    connected{"Already in<br/>the same group?"}
+    review["Bob reviews the full combined roster"]
+    back["Alice reviews the same roster"]
+    unchanged["Success · no roster change"]
+    merge["Start the approved membership change"]
     stop["No approval · groups unchanged"]
     a --> b
-    b -->|Authenticated profiles| review
+    b -->|Authenticated profiles| connected
+    connected -->|Yes| unchanged
+    connected -->|No| review
     review -->|Approve| back
     review -->|Decline| stop
     back -->|Decline| stop
-    back -->|Approve| prepared
-    prepared -->|Record commit| commit
+    back -->|Approve| merge
     classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
+    classDef decision fill:#203856,stroke:#203856,color:#ffffff
     classDef success fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
     classDef refused fill:#fff1dd,stroke:#b36717,color:#733e12
-    class a,b,review,back,prepared step
-    class commit success
+    class a,b,review,back step
+    class connected decision
+    class unchanged,merge success
     class stop refused
