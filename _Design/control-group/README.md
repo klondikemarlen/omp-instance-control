@@ -86,7 +86,9 @@ Use mutual TLS 1.3 with exact profile key pins. A private network provides reach
 
 Each profile's service sends its own live requests directly to the selected peers. The receiver authenticates the requesting member and checks the exact roster revision before redeeming a one-use admission bound to that receiver and request. The receiver alone resolves its scoped local registrations and uses its private Unix socket. There is no generic remote command or socket proxy.
 
-A profile revoked while offline cannot reconnect with an old roster and regain access. Withdrawal fences new admissions, not work that was already admitted. Refuse cross-profile work when membership cannot be verified; do not report a local-only restart as group success.
+Use `ompi control leave` to withdraw your profile or `ompi control revoke WORDS` to remove another member, even one that is offline. Replace `WORDS` with the member's fingerprint from `ompi control list`. Check the departing key and remaining members before confirming. All remaining services must be reachable.
+
+Both commands end membership, not just the connection. Local sessions stay open. Returning requires fresh mutual pairing. A revoked profile cannot regain access with its old roster. Withdrawal blocks new admissions, but already admitted work may finish. If confirmation is missing, [check the decision before retrying](#one-membership-decision).
 
 ## Peer Delivery
 
