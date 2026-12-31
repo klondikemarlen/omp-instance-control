@@ -231,7 +231,7 @@ func TestRestartCoverageWarningDoesNotInventAnInstance(t *testing.T) {
 
 	for _, frame := range []func() []progressLine{renderer.plainFrame, func() []progressLine { return renderer.terminalFrame(10) }} {
 		output := strings.Join(plainLines(frame()), "\n")
-		if !strings.Contains(output, "1/1 restarted | 0 pending | 1 issues") ||
+		if !strings.Contains(output, "1/1 restarted | 0 pending | 1 issue |") ||
 			!strings.Contains(output, "\nGroup: Skipped remote coverage.\\u001b\nRestarted  local\n") ||
 			strings.Contains(output, "unknown") || strings.Contains(output, "Possibly stale") {
 			t.Fatalf("coverage warning obscured the local result or looked like an instance: %q", output)

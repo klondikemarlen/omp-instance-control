@@ -397,7 +397,7 @@ if (verb === "_group-complete") {
         "forest-silver-ocean-stone-breeze",
         "  online (no participating sessions)",
         "birch-harbor-slate-cloud-flame",
-        "  unreachable  route unavailable",
+        "  unreachable (launch count unknown)",
         "batch  1 restarted",
       ].join("\n"),
     },

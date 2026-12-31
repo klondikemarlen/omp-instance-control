@@ -540,9 +540,13 @@ func (counts restartRowCounts) summary(separator string, elapsed time.Duration) 
 	if counts.exited > 0 {
 		exited = fmt.Sprintf("%s%d exited", separator, counts.exited)
 	}
+	issue := "issues"
+	if counts.failed == 1 {
+		issue = "issue"
+	}
 	return fmt.Sprintf(
-		"%d/%d restarted%s%s%d pending%s%d issues%s%s elapsed",
-		counts.restarted, counts.total, exited, separator, counts.pending, separator, counts.failed, separator, elapsed,
+		"%d/%d restarted%s%s%d pending%s%d %s%s%s elapsed",
+		counts.restarted, counts.total, exited, separator, counts.pending, separator, counts.failed, issue, separator, elapsed,
 	)
 }
 

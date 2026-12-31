@@ -90,7 +90,9 @@ function formatMemberHeading(row, action) {
 
 function formatGroupRow(row, instanceId) {
   let detail
-  if (!instanceId) {
+  if (!instanceId && row.status === "unreachable" && row.member && row.member !== "group") {
+    detail = "unreachable (launch count unknown)"
+  } else if (!instanceId) {
     let status = row.status
     if (status === "empty") {
       status = "online (no participating sessions)"

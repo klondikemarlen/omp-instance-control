@@ -210,7 +210,11 @@ func printGroupList(rows []cli.Row) int {
 			fmt.Println(safeTerminalText(heading))
 		}
 		if row.Record == nil && row.Data == nil {
-			fmt.Println("  " + safeTerminalText(strings.TrimSpace(row.Status+" "+row.Error)))
+			if row.Status == "unreachable" && row.Member != "" && row.Member != "group" {
+				fmt.Println("  unreachable (launch count unknown)")
+			} else {
+				fmt.Println("  " + safeTerminalText(strings.TrimSpace(row.Status+" "+row.Error)))
+			}
 			i++
 			continue
 		}
