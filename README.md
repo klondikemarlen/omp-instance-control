@@ -50,7 +50,7 @@ Start a fresh OMP process afterward. This adds peer controls, not an endpoint or
 
 ## Pair Trusted Profiles
 
-**Before first use of `identity` or `join` on different machines**, set `OMPI_CONTROL_ADDRESS` on each side to its own stable private IP. Allow the displayed TCP ports only across your private network. The default is loopback for accounts on one machine. Changing the variable later does not move an existing identity. Keep private identity and membership state under the profile's agent directory private; do not copy it to another profile.
+**Choose the route before each profile's first `identity` or `join`, even if you start locally.** For one machine, keep the loopback default. If you plan to connect different machines, set `OMPI_CONTROL_ADDRESS` on each side to its own stable private IP before enrollment. Allow the displayed TCP ports only across your private network. Changing the variable later cannot migrate an existing loopback identity. Keep identity and membership state private under the profile's agent directory; do not copy it to another profile.
 
 Check `ompi control version` on both sides and use `ompi control help join` for the installed pairing procedure. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). Do not mix versions during pairing.
 
