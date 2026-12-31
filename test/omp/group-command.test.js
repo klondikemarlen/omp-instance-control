@@ -124,7 +124,9 @@ console.log(JSON.stringify({ kind: "waiting", text: "Waiting for peer to join" }
   const notify = ctx.ui.notify
   ctx.ui.notify = (message, level) => {
     notify(message, level)
-    if (message.startsWith("Waiting for peer")) waiting.resolve()
+    if (message.startsWith("Waiting for peer")) {
+      waiting.resolve()
+    }
   }
 
   // Act
