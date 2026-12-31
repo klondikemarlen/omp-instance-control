@@ -177,7 +177,7 @@ Restart targets are positional: omit the target inside OMP for the invoking mana
 
 Inside OMP, peer restart waits with animated, themed progress, elapsed time, and Ctrl-C cancellation. If the invoking session accepted restart or its acknowledgement is unknown, the command returns immediately with results for the snapshot: waiting for its own relaunch would prevent shutdown. If it refused, the command still watches accepted peers. The same applies to shell tools running inside a selected session. The former `--no-wait` flag is rejected; it is not an alias for `now`.
 
-Autocomplete offers actions, launch IDs in the selected profile's group, revocation fingerprints and saved recovery names. List the selected profile to refresh its targets. Bash delegates ordinary OMP completion outside `control` without changing the separate `omp` registration.
+Autocomplete offers actions, launch IDs in the selected profile's group and saved recovery names. List the selected profile to refresh its targets. On ompi 7, only the group home supplies fingerprints for `revoke`. Bash delegates ordinary OMP completion outside `control` without changing the separate `omp` registration.
 
 `restart all` selects a snapshot of the current group. Replacement instances do not receive the old request. Select another starting profile explicitly with control-command `--profile`; use the same `PI_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` as its participating launchers. Named profiles ignore `PI_CODING_AGENT_DIR`, as OMP does.
 

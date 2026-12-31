@@ -68,7 +68,9 @@ For example, suppose B and C were paired, B prepared a join with A, C still poin
 2. Rerun `ompi control list` **on B**, even if it is already running. Verify that B has resolved the pending join: it should show the combined membership on commit or its original membership on abort. If the decision cannot be verified, migration stays blocked. Retrying on C cannot resolve B's pending join.
 3. Only then retry `ompi control list` on C. On commit, C needs a route to both B and A. Repeat this order for longer chains, resolving each pending home before its dependents.
 
-If membership changed after a commit, the historical decision tells B where to look, not who still belongs. Compare against the last authorized roster, not the proposed union. B follows any further handoffs and imports the updated membership. If B was subsequently revoked, it becomes standalone; that does not mean the earlier join failed. C must still resolve its own membership through the former homes.
+If membership changed after a commit, the historical decision tells B where to look, not who still belongs. B and C each follow their own handoffs. Later ompi 7 changes can supersede the proposed union, including revocation. A standalone B does not prove the earlier join failed.
+
+A former home that did not participate in a later ompi 8 withdrawal may still supply a historical roster. A revoked profile can display that roster without regaining access. Check `ompi control list` on a surviving member of that roster that recorded the withdrawal. Restore the revoked profile's route to that member and rerun `list` on the revoked profile. It detaches when it receives a removal notice for its exact revision. Until then, do not use its local view to judge current membership.
 
 Import preserves existing keys and valid enrollment without another approval or reciprocal `join`. Do not edit membership files or re-pair to bypass migration. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol.
 
