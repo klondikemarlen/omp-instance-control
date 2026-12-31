@@ -46,7 +46,11 @@ Each profile service stores the same roster and revision in steady state. For on
 
 A prepared service freezes conflicting membership changes and cross-profile admissions. The coordinator durably records one decision: commit after every required service prepares, or abort. Each prepared peer stays frozen until it retrieves the decision from the pinned coordinator and applies it locally. On commit it installs the new roster; on abort it keeps the old one. A timeout is not evidence of either outcome.
 
-**A missing confirmation is not a rollback.** If the command says membership changed, the decision is already committed. Several peers may still be frozen. Reconnect each affected profile to the initiating service and run `ompi control list` on each one to recover the decision. If the final join acknowledgement was lost, check `list` on both sides. Do not repeat a join or withdrawal while its outcome is unknown.
+**A missing confirmation is not a rollback.** Do not repeat a join or withdrawal while its outcome is unknown.
+
+1. Restore the initiating service and its private routes. Run `ompi control list` on the initiating profile and, for a join, on the other operator's profile. If the command reported that membership changed, the decision is already committed. Seeing the new roster on both sides does not mean every peer has applied it.
+2. Run `ompi control list` on each unconfirmed profile so it can retrieve and apply the decision. If the final acknowledgement was lost or the list of affected peers is unavailable, check **every profile in the reviewed union**, including those whose operators did not approve the join themselves. For an interrupted withdrawal, check every remaining profile.
+3. Verify the resulting rosters before retrying. If the decision is still pending, keep the initiating service available and check again after the proposal expires. Only that service can abort an expired, undecided change. Local-only results or an unreachable service do not establish the outcome.
 
 ### Migration From the Home-Based Roster
 
