@@ -1,6 +1,6 @@
 {
   "name": "omp-instance-control",
-  "version": "7.0.1",
+  "version": "8.0.0",
   "description": "Native ompi wrapper and OMP adapter for scoped settled-boundary restart/resume.",
   "type": "module",
   "license": "MIT",
