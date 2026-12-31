@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- In 8.1.0, `restart all` and `restart all now` restart the selected profile's sessions even if group membership cannot be checked before submission. The result reports incomplete coverage and the shell command exits nonzero. Check `ompi control list` before retrying; a partial result does not undo accepted restarts.
+- In 8.1.0, if group membership cannot be checked before submission, `restart all` and `restart all now` request restarts only for the selected profile's local sessions. The shell command reports incomplete coverage and exits nonzero. Acceptance does not confirm a replacement. Check `ompi control list` from another terminal before retrying.
 - Group lists and restarts show account headings. Names are display hints, not targets or proof of identity. Use launch IDs for control and the full fingerprint from `list` for revocation.
 
 ## 8.0.0
