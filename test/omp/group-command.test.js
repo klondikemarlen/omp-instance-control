@@ -283,7 +283,7 @@ if (verb === "list") {
   process.exitCode = 1
 }
 if (verb === "_group-complete") {
-  console.log(JSON.stringify({ linked: true, targets: [${JSON.stringify(remoteId)}] }))
+  console.log(JSON.stringify({ linked: true, targets: [] }))
 }
 `
   )
@@ -301,8 +301,35 @@ if (verb === "_group-complete") {
     },
     { level: "warning", message: "Group list incomplete" },
   ])
+})
+
+test("when a group list exits unsuccessfully with partial rows, send completion includes the reachable peer", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb === "list") {
+  console.log(JSON.stringify([
+    { member: "forest-silver-ocean-stone-breeze", status: "online", instanceId: ${JSON.stringify(remoteId)} },
+    { member: "birch-harbor-slate-cloud-flame", status: "unreachable", error: "route unavailable" },
+  ]))
+  console.error("Group list incomplete")
+  process.exitCode = 1
+}
+if (verb === "_group-complete") {
+  console.log(JSON.stringify({ linked: true, targets: [${JSON.stringify(remoteId)}] }))
+}
+`
+  )
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("list", helper.ctx)
+  const candidates = helper.command.getArgumentCompletions("send a")
+
+  // Assert
   assert.deepEqual(
-    helper.command.getArgumentCompletions("send a").map((item) => item.value),
+    candidates.map((item) => item.value),
     [`send ${remoteId}`]
   )
 })

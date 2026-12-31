@@ -70,9 +70,9 @@ export async function readGroupCompletions(scope, cwd, launch) {
   }
 
   const linked = values.linked === true
-  const members = matches(values.members, WORDS)
-  const targets = matches(values.targets, INSTANCE_ID)
-  return { linked, members, targets }
+  const validMemberFingerprints = matches(values.members, WORDS)
+  const validTargetInstanceIds = matches(values.targets, INSTANCE_ID)
+  return { linked, members: validMemberFingerprints, targets: validTargetInstanceIds }
 }
 
 export async function runGroupLive(verb, operands, options) {
