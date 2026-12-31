@@ -371,7 +371,7 @@ if (verb === "_group-complete") {
   ])
 })
 
-test("when restarting a named member, OMP shows its account instead of its fingerprint", async (t) => {
+test("when restarting all, OMP shows the member account instead of its fingerprint", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(
     t,
