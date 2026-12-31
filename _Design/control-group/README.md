@@ -6,7 +6,9 @@ Pair OMP profiles once, then control their current and future participating sess
 
 Use ompi 8 on both sides. Replace `workstation` with the local hostname or `localhost`; no SSH, password, file transfer or code is needed locally. For different machines, first configure [private routes](../../README.md#pair-trusted-profiles). Both accounts need existing noninteractive OpenSSH access to the other with verified host keys and permission to run the matching `ompi` on the noninteractive SSH `PATH`. SSH introduces the profiles; it does not carry ongoing traffic.
 
-On workstation, Alice runs `ompi control join bob@workstation` and leaves the command running. Within 15 minutes, Bob runs `ompi control join alice@workstation`. For a new pairing he checks and approves the proposed roster, then Alice checks and approves the same roster. Keep both commands open until they finish, then check `ompi control list` on each side. To verify an existing enrollment without repeating this exchange, compare the other profile's `identity` fingerprint with the roster in `list`.
+On workstation, Alice runs `ompi control join bob@workstation` and leaves the command running. Within 15 minutes, Bob runs `ompi control join alice@workstation`. For a new pairing he checks and approves the proposed roster, then Alice checks and approves the same roster. Keep both commands open until they finish, then check `ompi control list` on each side.
+
+A fingerprint identifies a profile, not its current permissions. For an existing group, check `list` from a reachable member known to have applied the latest decision. Look for the expected profile with a live session or an `empty` result, not just its name in an unreachable row. Resolve [unconfirmed changes](#one-membership-decision) or a [stale imported roster](#migration-from-the-home-based-roster) before pairing again.
 
 ![Both accounts name each other. An already-connected pair succeeds unchanged; otherwise Bob reviews the proposed roster first, then Alice.](join.png)
 
