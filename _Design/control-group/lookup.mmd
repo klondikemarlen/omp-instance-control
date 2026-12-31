@@ -14,7 +14,7 @@ flowchart TB
     socket["Temporary Unix socket<br/>Linux verifies both account IDs"]
     remote["OpenSSH in both directions<br/>Existing logins and known host keys"]
     check{"Both accounts verified?"}
-    tls["Mutual TLS 1.3 verifies profile keys<br/>Review the membership"]
+    tls["Mutual TLS 1.3 verifies profile keys<br/>Proceed as the authenticated profiles"]
     stop["Stop without pairing"]
     target --> local
     local -->|Yes| socket

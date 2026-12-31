@@ -9,29 +9,19 @@ config:
     rankSpacing: 40
 ---
 flowchart TB
-    subgraph before["BEFORE   /   Separate control groups"]
-        desktop["A's group · A's home<br/>Complete roster at revision A"]
-        laptop["B's group · B's home<br/>Complete roster at revision B"]
-    end
-    desktop --> review
-    laptop --> review
-    review["A and B approve the same union<br/>including offline members"]
-    review --> prepared["B's home prepares and freezes"]
-    prepared --> decision["A's home records the decision"]
-    decision -->|Commit| group
-    decision -->|Abort| unchanged["Both groups remain unchanged"]
-    prepared -.-> recovery["No decision known yet?<br/>Recover through the pinned homes"]
-    recovery -.-> decision
-    subgraph after["AFTER COMMIT   /   One private control group"]
-        group["One roster · A's profile service is home<br/>A's account remains administrator"]
-        group --- a["A's former group members"]
-        group --- b["B's former group members"]
-    end
+    desktop["A's group · roster A"]
+    laptop["B's group · roster B"]
+    desktop & laptop --> review
+    review["A initiates a merge<br/>Only A and B approve the same union"]
+    review --> prepare{"Did every service<br/>prepare and freeze?"}
+    prepare -->|Yes| commit["A durably records commit"]
+    prepare -->|No| abort["A durably records abort"]
+    commit --> group["One group · same roster at every profile<br/>Equal rights · no permanent coordinator"]
+    abort --> unchanged["Both rosters stay unchanged"]
+    prepare -.-> recovery["Prepared but decision unknown?<br/>Stay frozen and ask pinned A"]
     classDef member fill:#ffffff,stroke:#64748b,color:#172a42
     classDef decision fill:#203856,stroke:#203856,color:#ffffff
     classDef joined fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
-    class desktop,laptop,a,b,unchanged,recovery member
-    class review,prepared,decision decision
+    class desktop,laptop,unchanged,recovery member
+    class review,prepare,commit,abort decision
     class group joined
-    style before fill:#f3f6fa,stroke:#b5c2d3,color:#203856
-    style after fill:#f1fbf8,stroke:#81bfae,color:#075e52

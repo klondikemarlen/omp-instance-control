@@ -16,7 +16,7 @@ flowchart TB
     stop["No relaunch<br/>An exit receipt proves exit only"]
     resume["Launcher · consume handoff once<br/>Run the installed wrapper"]
     online["Replacement · fresh launch ID<br/>Resume the saved session in place"]
-    check["Group home · check live status<br/>Match previous launch and operation<br/>Verify scope, session and directory"]
+    check["Invoking service · check live status<br/>Match previous launch and operation<br/>Verify scope, session and directory"]
     confirmed["restarted"]
     accepted --> settle --> capture --> gate
     gate -->|No| stop

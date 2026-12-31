@@ -10,11 +10,11 @@ config:
 ---
 flowchart TB
     start["ompi control restart all"]
-    batch["Home service · one batch<br/>Snapshot members and unique launches"]
+    batch["Invoking service · one batch<br/>Snapshot members and unique launches"]
     a["Desktop · 8 targets<br/>Settle and resume"]
     b["Laptop · 3 targets<br/>Settle and resume"]
     c["Workstation offline<br/>Target count unknown"]
-    proof["Home observes new live IDs<br/>Match each original launch and operation"]
+    proof["Invoking service observes replacements<br/>Match each original launch and operation"]
     verified["Example · 11 verified restarts"]
     missing["1 unreachable member<br/>No queued restart"]
     result["Incomplete coverage<br/>Reported even if the caller restarts"]
@@ -25,10 +25,10 @@ flowchart TB
     c --> missing
     verified & missing --> result
     classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
-    classDef home fill:#203856,stroke:#203856,color:#ffffff
+    classDef service fill:#203856,stroke:#203856,color:#ffffff
     classDef success fill:#d5f5ea,stroke:#147362,color:#064d42
     classDef partial fill:#fff1dd,stroke:#b36717,color:#733e12,stroke-width:2px
     class start,a,b step
-    class batch,proof home
+    class batch,proof service
     class verified success
     class c,missing,result partial
