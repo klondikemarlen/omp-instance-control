@@ -101,6 +101,10 @@ test("when Ctrl-C cancels a join wait, OMP stops its helper and removes the inpu
     t,
     `
 if (verb !== "join") process.exit(9)
+setTimeout(() => {
+  console.error("Timed out waiting for SIGINT")
+  process.exit(2)
+}, 5000)
 process.on("SIGINT", () => {
   console.error("Join cancelled by operator")
   process.exit(1)
@@ -125,7 +129,12 @@ console.log(JSON.stringify({ kind: "waiting", text: "Waiting for peer to join" }
 
   // Act
   const join = command.handler("join alice@localhost", ctx)
-  await waiting.promise
+  await Promise.race([
+    waiting.promise,
+    join.then(() => {
+      throw new Error("Join ended before the waiting notification")
+    }),
+  ])
   const consumed = terminalInput("\u0003")
   await join
 

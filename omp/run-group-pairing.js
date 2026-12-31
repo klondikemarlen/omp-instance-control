@@ -44,7 +44,9 @@ export async function runGroupPairing(ctx, operation, target, scope, launch, key
           return undefined
         }
 
-        if (!interrupted) interrupted = child.kill("SIGINT")
+        if (!interrupted) {
+          interrupted = child.kill("SIGINT")
+        }
         return { consume: true }
       })
     }
