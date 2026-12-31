@@ -21,8 +21,9 @@ import (
 const restartUsage = "ompi control restart ID|all [now] [--profile NAME] [--json]"
 const restartHelp = "Usage: " + restartUsage + `
   ` + launchIDHelp + `
-  If peers are unreachable, all restarts reachable targets and reports incomplete coverage.
-  If membership is unavailable, all restarts only this profile and reports the gap.
+  'all' requests restarts for reachable sessions and reports incomplete coverage.
+  If membership cannot be checked before submission, 'all' targets only the
+  selected profile's local sessions. Check list before retrying an unknown result.
   Without now, OMP settles active and queued work without sending a message,
   then replaces the native ompi wrapper and OMP. Explicit exit suppresses relaunch.
   With now, the same wrapper interrupts and reloads OMP and its plugins,
