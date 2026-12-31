@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- In 8.1.0, `restart all` and `restart all now` restart the selected profile's sessions even if group membership cannot be checked before submission. The result reports incomplete coverage and the shell command exits nonzero. Check `ompi control list` before retrying; a partial result does not undo accepted restarts.
+- Group lists and restarts show account headings. Names are display hints, not targets or proof of identity. Use launch IDs for control and the full fingerprint from `list` for revocation.
+
+## 8.0.0
+
 - **Breaking change in 8.0.0:** every member of an existing or new group can add or revoke any other member. [Upgrade the group together](_Design/control-group/README.md#migration-from-the-home-based-roster) while the former homes are reachable. Migration is automatic and one-way: reinstalling 7 cannot read converted membership state. No new approvals are required for the upgrade. After migration, reachable peers can work without the founder. Use full launch IDs when discovery is incomplete.
 - Merging groups or leaving requires all member services to be reachable, including yours. Only `revoke` can remove an offline profile; every remaining service must be reachable. Running reciprocal `join` again for connected profiles confirms the connection without changing membership.
 

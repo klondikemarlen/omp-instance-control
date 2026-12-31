@@ -116,7 +116,11 @@ The [receiving adapter](../../omp/index.js) marks the message as peer context, n
 
 The invoking profile's service snapshots current members and participating launches for a batch. Deduplicate by enrolled profile key and full launch ID, not by PID, route or title. Bind addressed work to the selected launch and conversation; reject a switched conversation or replaced launch instead of retargeting. Never redispatch an unknown result or include later arrivals in the same batch.
 
-That service observes batch results independently of any restarting caller. Report unreachable members, refusals, explicit exits and unknown results separately, including if the caller restarts. Honest incomplete coverage matters even when all reachable targets restart.
+In 8.1, if the controller cannot establish membership **before submitting the batch**, it requests only the selected profile's local launches. The warning and nonzero exit indicate missing group coverage, not failure of every launch. This local request has no group batch history. Check the local results and [finish any pending upgrade](#migration-from-the-home-based-roster) before targeting missed launches. Never retry locally after a group request may have been accepted.
+
+Account headings come from admitted discovery. A peer on a private network includes its hostname; a named profile adds `:profile`. An older or unavailable peer can appear under the first two words of its fingerprint. Colliding names get a short key suffix. These labels are not verified identities: use the full fingerprint in `list` for trust decisions and the launch ID for commands.
+
+For group batches, the invoking service observes results independently of any restarting caller. Report unreachable members, refusals, explicit exits and unknown results separately, including if the caller restarts. Honest incomplete coverage matters even when all reachable targets restart.
 
 Ordinary restart preserves OMP settlement, conversation, directory, profile and available model. Only a trailing `now` requests [emergency restart](../Restart-Now.md), and only the owning launcher can interrupt its verified child. Neither the controller nor the group service signals a discovered PID.
 
