@@ -56,17 +56,21 @@ A prepared service freezes conflicting membership changes and cross-profile admi
 
 ### Migration From the Home-Based Roster
 
-Before upgrading, check that you trust every existing member to add or revoke others. Upgrade ompi and its adapter on all participating accounts. Run `ompi control list` on the former home first, then on each other enrolled profile (add `--profile NAME` for a named profile). Relaunch OMP sessions to load the new adapter.
+**This is a one-way upgrade.** Before starting ompi 8, check that you trust every existing member to add or revoke others. Starting the upgraded service converts that profile's stored state in place, even if importing the roster then blocks. Reinstalling ompi 7 cannot restore control of a converted profile. Restore the upgraded services and private routes instead.
+
+Upgrade ompi and its adapter on all participating accounts. Run `ompi control list` on the former home first, then on each other enrolled profile (add `--profile NAME` for a named profile). Relaunch OMP sessions to load the new adapter.
 
 **Previously merged groups may need more than the final home.** Each migrating profile starts with its pinned home. Upgrade and wake every service along the chain of former homes, even if a former home has since left the group. Restore the private routes from the importing profiles to those services.
 
-For example, if C still points to B and B prepared a join with A before the upgrade:
+For example, suppose B and C were paired, B prepared a join with A, C still points to B, and **no later membership changes occurred**:
 
 1. Restore the service on A that recorded the decision. Run `ompi control list` on A and make sure B can reach it.
 2. Rerun `ompi control list` **on B**, even if it is already running. Verify that B has resolved the pending join: it should show the combined membership on commit or its original membership on abort. If the decision cannot be verified, migration stays blocked. Retrying on C cannot resolve B's pending join.
 3. Only then retry `ompi control list` on C. On commit, C needs a route to both B and A. Repeat this order for longer chains, resolving each pending home before its dependents.
 
-Import preserves keys and enrollment without another approval or reciprocal `join`. Do not edit membership files or re-pair to bypass migration. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol.
+If membership changed after a commit, the historical decision tells B where to look, not who still belongs. Compare against the last authorized roster, not the proposed union. B follows any further handoffs and imports the updated membership. If B was subsequently revoked, it becomes standalone; that does not mean the earlier join failed. C must still resolve its own membership through the former homes.
+
+Import preserves existing keys and valid enrollment without another approval or reciprocal `join`. Do not edit membership files or re-pair to bypass migration. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol.
 
 ## Connections and Withdrawal
 
