@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -114,21 +115,24 @@ func (n *node) coordinate(p *change, preparePartner func() error) error {
 	if err := n.decide(p, prepareErr == nil); err != nil {
 		return fmt.Errorf("membership decision unconfirmed; check list before retrying: %w", err)
 	}
-	var pending error
+	var unconfirmed []string
 	for _, group := range []Roster{p.Left, p.Right} {
 		for _, peer := range group.Members {
 			if peer == n.self || peer == p.Departing {
 				continue
 			}
-			if _, err := n.call(peer, request{Action: "settle", Attempt: p.ID}); err != nil {
-				pending = fmt.Errorf("membership changed; %s has not confirmed it, check list there", words(peer.Key))
+			if _, err := n.call(peer, request{Action: "settle", Attempt: p.ID}); err != nil && prepareErr == nil {
+				unconfirmed = append(unconfirmed, words(peer.Key))
 			}
 		}
 	}
 	if prepareErr != nil {
 		return prepareErr
 	}
-	return pending
+	if len(unconfirmed) != 0 {
+		return fmt.Errorf("membership changed; run list on each unconfirmed profile: %s", strings.Join(unconfirmed, ", "))
+	}
+	return nil
 }
 
 func (n *node) decide(p *change, commit bool) error {

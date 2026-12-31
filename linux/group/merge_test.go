@@ -239,6 +239,43 @@ func TestPreparedMergeRecoversOnlyTheRecordedDecision(t *testing.T) {
 	}
 }
 
+func TestCommittedMergeReportsEveryUnconfirmedProfile(t *testing.T) {
+	// Arrange
+	a, b, c := newMember(t), newMember(t), newMember(t)
+	confirmJoin(t, a, b)
+	proposal := &change{
+		ID: nonce(), Coordinator: a.self, Partner: c.self,
+		Left: membership(t, a).Roster, Right: membership(t, c).Roster,
+		Expires: time.Now().Add(time.Minute).Unix(),
+	}
+
+	// Act
+	err := a.coordinate(proposal, func() error {
+		if err := c.prepare(c.self.Key, proposal); err != nil {
+			return err
+		}
+		if err := Stop(b.scope); err != nil {
+			return err
+		}
+		return Stop(c.scope)
+	})
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), words(b.self.Key)) || !strings.Contains(err.Error(), words(c.self.Key)) {
+		t.Fatalf("expected both missing confirmations, got %v", err)
+	}
+	committed := membership(t, a).Roster
+	if committed.Revision != proposal.ID || !slices.Equal(committed.Members, []Peer{a.self, b.self, c.self}) {
+		t.Fatal("missing confirmations rolled back the merge")
+	}
+	for _, peer := range []*node{b, c} {
+		recovered, err := peer.current()
+		if err != nil || recovered.frozen() || !sameRoster(recovered.Roster, committed) {
+			t.Fatalf("profile did not recover the committed roster: %v", err)
+		}
+	}
+}
+
 func TestExpiredChangeCannotCommitOrDisplaceCompetingMembership(t *testing.T) {
 	a, b := newMember(t), newMember(t)
 	p := &change{ID: nonce(), Coordinator: a.self, Partner: b.self,
