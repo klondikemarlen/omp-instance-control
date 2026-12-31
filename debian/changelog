@@ -1,3 +1,10 @@
+omp-instance-control (7.0.0) resolute; urgency=medium
+
+  * Pair profiles by running join USER@HOST on each side.
+  * Retire file-based invitations and manual pairing codes.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Thu, 31 Dec 2026 08:30:00 -0700
+
 omp-instance-control (6.0.2) resolute; urgency=medium
 
   * Show the active profile identity and keep card export optional.
