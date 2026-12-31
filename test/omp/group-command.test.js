@@ -269,6 +269,71 @@ switch (verb) {
   ])
 })
 
+test("when a group list is incomplete, OMP shows the rows before the diagnostic without suggesting local cleanup", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb === "list") {
+  console.log(JSON.stringify([
+    { member: "forest-silver-ocean-stone-breeze", status: "empty" },
+    { member: "birch-harbor-slate-cloud-flame", status: "unreachable", error: "route unavailable" },
+  ]))
+  console.error("Group list incomplete")
+  process.exitCode = 1
+}
+if (verb === "_group-complete") {
+  console.log(JSON.stringify({ linked: true, targets: [] }))
+}
+`
+  )
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("list", helper.ctx)
+
+  // Assert
+  assert.deepEqual(helper.notifications, [
+    {
+      level: "warning",
+      message:
+        "1 empty, 1 unreachable\nforest-silver-ocean-stone-breeze  online (no participating sessions)\nbirch-harbor-slate-cloud-flame  unreachable  route unavailable",
+    },
+    { level: "warning", message: "Group list incomplete" },
+  ])
+})
+
+test("when a group list exits unsuccessfully with partial rows, send completion includes the reachable peer", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb === "list") {
+  console.log(JSON.stringify([
+    { member: "forest-silver-ocean-stone-breeze", status: "online", instanceId: ${JSON.stringify(remoteId)} },
+    { member: "birch-harbor-slate-cloud-flame", status: "unreachable", error: "route unavailable" },
+  ]))
+  console.error("Group list incomplete")
+  process.exitCode = 1
+}
+if (verb === "_group-complete") {
+  console.log(JSON.stringify({ linked: true, targets: [${JSON.stringify(remoteId)}] }))
+}
+`
+  )
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("list", helper.ctx)
+  const candidates = helper.command.getArgumentCompletions("send a")
+
+  // Assert
+  assert.deepEqual(
+    candidates.map((item) => item.value),
+    [`send ${remoteId}`]
+  )
+})
+
 test("when an identity is not linked, completion still offers local targets", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(

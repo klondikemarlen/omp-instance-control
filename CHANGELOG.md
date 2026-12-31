@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When `join` refuses a request because the current profile lacks administrator authority, it identifies the administrator by fingerprint or explains that the administrator has left.
+
 - **Breaking change:** use `ompi control join USER@HOST` or `/ompi join USER@HOST` on both sides instead of exchanging files, words or codes. Local accounts need no login to one another. Different machines need existing noninteractive SSH access in both directions and private routes. Existing memberships remain valid. Restart unfinished invitations with the new commands.
 - `ompi control identity` and `/ompi identity` only display the active profile's identity. Redirecting output no longer creates an invitation.
 

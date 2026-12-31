@@ -24,11 +24,13 @@ import {
   RETIRED_RESTORE_IMPORT,
   SEND_ACTIONS,
 } from "./command-arguments.js"
+import { notifyRows, outcomeSummary, safeTerminalText } from "./command-output.js"
 import { createGroupCompletions } from "./create-group-completions.js"
-import { hasControlGroup, runGroupLive } from "./group.js"
+import { hasControlGroup } from "./group.js"
 import { createRestoreCommand, getRestoreScope } from "./recovery-command.js"
 import { resumePullRequest, RESUME_HELP } from "./pr-resume.js"
 import { observationSignal, requestWrapperRestart, selfRestartMessage } from "./restart.js"
+import { runGroupCommand } from "./run-group-command.js"
 import { runGroupPairing } from "./run-group-pairing.js"
 
 const PROGRESS_WIDGET = "ompi-restart-progress"
@@ -393,64 +395,6 @@ function rowsFromProgress(rows, watchedRows) {
   return rows.map((row) => watchedById.get(row.instanceId) ?? row)
 }
 
-function outcomeSummary(rows) {
-  const counts = new Map()
-  for (const row of rows) {
-    const label = row.status === "online" ? "reachable" : row.status
-    counts.set(label, (counts.get(label) ?? 0) + 1)
-  }
-
-  if (rows.length === 0) {
-    return "No participating instances in this scope."
-  }
-
-  return [...counts].map(([label, count]) => `${count} ${label}`).join(", ")
-}
-
-function notifyRows(ctx, rows, json, format = formatRows) {
-  const hasFailure = rows.some((row) =>
-    ["blocked", "failed", "unknown", "unreachable", "restarting", "waiting"].includes(row.status)
-  )
-  if (json) {
-    ctx.ui.notify(JSON.stringify(rows), hasFailure ? "warning" : "info")
-    return
-  }
-
-  const lines = [outcomeSummary(rows), format(rows)]
-  if (format !== formatGroupRows && rows.some((row) => row.status === "unreachable")) {
-    lines.push("Unreachable registrations may be stale. Run /ompi cleanup for safe cleanup.")
-  }
-
-  ctx.ui.notify(lines.filter(Boolean).join("\n"), hasFailure ? "warning" : "info")
-}
-
-function formatGroupRows(rows) {
-  return rows
-    .map((row) => {
-      const member = row.member ? safeTerminalText(row.member) : ""
-      const instanceId = row.instanceId ?? row.record?.instanceId
-      let detail
-      if (!instanceId) {
-        const status = row.status === "empty" ? "online (no participating sessions)" : row.status
-        detail = [status, row.error].filter(Boolean).map(safeTerminalText).join("  ")
-      } else if (row.status === "submitted" && row.data) {
-        detail = `${safeTerminalText(instanceId)} submitted ${safeTerminalText(row.data.messageId)} ${safeTerminalText(row.data.delivery)}`
-      } else {
-        detail = formatRows([row])
-      }
-      return [member, detail, row.batch && safeTerminalText(row.batch)].filter(Boolean).join("  ")
-    })
-    .join("\n")
-}
-
-function safeTerminalText(value) {
-  return String(value).replace(
-    // eslint-disable-next-line no-control-regex -- Escape untrusted terminal control bytes.
-    /[\u0000-\u001f\u007f-\u009f]/g,
-    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
-  )
-}
-
 function cleanupSummary(results) {
   if (results.length === 0) {
     return "No stale instance records or sockets found."
@@ -668,8 +612,9 @@ export function registerOmpiCommand(
       completionCwd = ctx.cwd
 
       try {
+        const command = parseOmpiArguments(args)
         const { action, operation, name, helpTarget, target, message, isEmergency, values } =
-          parseOmpiArguments(args)
+          command
         if (action === "help") {
           const help = {
             root: [
@@ -812,40 +757,12 @@ export function registerOmpiCommand(
         }
 
         if (action !== "cleanup" && hasControlGroup(scope)) {
-          let verb = action
-          let operands = []
-          let onInterrupt
-          if (action === "send") {
-            verb = values.delivery === "steer" ? "steer" : "send"
-            operands = [target, message]
-          } else if (action === "restart") {
-            operands = isEmergency ? [target, "now"] : [target]
-            onInterrupt = (interrupt) =>
-              ctx.ui.onTerminalInput((data) => {
-                if (!keybindings.matches(data, "app.clear")) return undefined
-                interrupt()
-                return { consume: true }
-              })
-            ctx.ui.notify(
-              "Requesting group restart. Ctrl-C stops observation, not accepted restarts.",
-              "info"
-            )
-          }
-
-          const { rows, diagnostics } = await runGroupLive(verb, operands, {
+          await runGroupCommand(ctx, command, {
             scope,
-            cwd: ctx.cwd,
             launch,
-            onInterrupt,
+            keybindings,
+            refresh: groupCompletions.refresh,
           })
-          if (rows) notifyRows(ctx, rows, values.json === true, formatGroupRows)
-          if (diagnostics) ctx.ui.notify(diagnostics, "warning")
-          if (
-            action === "list" ||
-            rows?.some((row) => row.status === "restarted" || row.status === "exited")
-          ) {
-            await groupCompletions.refresh(scope, ctx.cwd, { force: true })
-          }
           return
         }
 
@@ -864,7 +781,7 @@ export function registerOmpiCommand(
             completionIds
           )
           await refreshProfileNames(scope)
-          notifyRows(ctx, rows, values.json === true, formatListRows)
+          notifyRows(ctx, rows, values.json === true, { format: formatListRows })
           return
         }
         if (action === "send") {
