@@ -24,8 +24,11 @@ func Join(scope protocol.Scope, target string, ui Dialog) error {
 	if err != nil {
 		return err
 	}
-	if s.Home != n.self || !slices.Contains(s.Roster.Members, n.self) {
-		return errors.New("join from the group's enrolled administrator profile")
+	if !slices.Contains(s.Roster.Members, s.Home) {
+		return fmt.Errorf("the administrator (%s) left this group; no member can add profiles", words(s.Home.Key))
+	}
+	if s.Home != n.self {
+		return fmt.Errorf("this profile already belongs to a group; check ompi control list before pairing again. Only the administrator (%s) can add profiles", words(s.Home.Key))
 	}
 	stream, first, expected, err := rendezvous(address, n.self, ui)
 	if err != nil {

@@ -70,6 +70,39 @@ func confirmJoin(t *testing.T, a, b *node) {
 	}
 }
 
+func TestJoinDirectsAnEnrolledMemberToItsAdministrator(t *testing.T) {
+	home, member := newMember(t), newMember(t)
+	confirmJoin(t, home, member)
+	before := membership(t, home).Roster
+
+	err := Join(member.scope, "other@localhost", &exchangeDialog{})
+
+	want := "this profile already belongs to a group; check ompi control list before pairing again. Only the administrator (" + words(home.self.Key) + ") can add profiles"
+	if err == nil || err.Error() != want {
+		t.Fatalf("member join: got %v, want %q", err, want)
+	}
+	if !sameRoster(membership(t, home).Roster, before) {
+		t.Fatal("refused join changed the group")
+	}
+}
+
+func TestJoinDoesNotDirectMembersToADepartedAdministrator(t *testing.T) {
+	home, member := newMember(t), newMember(t)
+	confirmJoin(t, home, member)
+	if err := Withdraw(home.scope, "", &exchangeDialog{}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, profile := range []*node{home, member} {
+		err := Join(profile.scope, "other@localhost", &exchangeDialog{})
+
+		want := "the administrator (" + words(home.self.Key) + ") left this group; no member can add profiles"
+		if err == nil || err.Error() != want {
+			t.Fatalf("join after administrator withdrawal: got %v, want %q", err, want)
+		}
+	}
+}
+
 func TestJoinRejectsSubstitutedPeerBeforeReview(t *testing.T) {
 	a, b, outsider := newMember(t), newMember(t), newMember(t)
 	left, right := &exchangeDialog{}, &exchangeDialog{}
