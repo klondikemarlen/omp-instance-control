@@ -24,18 +24,27 @@ func restartRow(row cli.Row, showSession bool) progressLine {
 	if id == "" && row.Record != nil {
 		id = row.Record.InstanceID
 	}
-	if id == "" {
+	if id == "" && row.Member == "" {
 		id = "unknown"
 	}
 
-	line := restartStatusText(row.Status) + "  " + displayInstanceID(id)
-	if row.Member != "" {
-		line += "  " + safeTerminalText(row.Member)
+	line := restartStatusText(row.Status)
+	if id != "" {
+		line += "  " + displayInstanceID(id)
 	}
 	if row.Data != nil && row.Data.LastRestart != nil && row.Status == "restarted" {
 		line += " -> " + displayInstanceID(row.Data.InstanceID)
 	}
-	lineInfo := progressLine{text: line, status: row.Status}
+	memberName := row.MemberName
+	if memberName == "" {
+		memberName = row.Member
+	}
+	lineInfo := progressLine{
+		text:       line,
+		status:     row.Status,
+		member:     row.Member,
+		memberName: safeTerminalText(memberName),
+	}
 	if cwd := restartWorkingDirectory(row); cwd != "" {
 		lineInfo.cwd = cwd
 		lineInfo.path = compactRestartPath(cwd)
@@ -62,6 +71,15 @@ func restartRow(row cli.Row, showSession bool) progressLine {
 		lineInfo.details += safeTerminalText(details)
 	}
 	return lineInfo
+}
+
+func isRestartCoverageWarning(row cli.Row) bool {
+	return row.Member == "group" && row.Status == "unreachable" && row.InstanceID == "" && row.Record == nil && row.Data == nil
+}
+
+type restartDirectory struct {
+	member string
+	cwd    string
 }
 
 func restartWorkingDirectory(row cli.Row) string {
@@ -184,6 +202,8 @@ type restartRenderer struct {
 	startedAt    time.Time
 	mu           sync.Mutex
 	rowLines     []progressLine
+	visibleRows  []progressLine
+	coverage     string
 	counts       restartRowCounts
 	frame        []progressLine
 	cursorHidden bool
@@ -223,16 +243,32 @@ func (renderer *restartRenderer) showOutcome(rows []cli.Row, outcome string) {
 }
 
 func (renderer *restartRenderer) setRows(rows []cli.Row) {
-	pathCounts := make(map[string]int, len(rows))
+	pathCounts := make(map[restartDirectory]int, len(rows))
+	renderer.coverage = ""
 	for _, row := range rows {
-		pathCounts[restartWorkingDirectory(row)]++
+		if isRestartCoverageWarning(row) {
+			renderer.coverage = "Group: " + safeTerminalText(row.Error)
+			continue
+		}
+		directory := restartDirectory{member: row.Member, cwd: restartWorkingDirectory(row)}
+		pathCounts[directory]++
 	}
+
 	renderer.rowLines = renderer.rowLines[:0]
 	for _, row := range rows {
-		showSession := pathCounts[restartWorkingDirectory(row)] > 1
-		renderer.rowLines = append(renderer.rowLines, restartRow(row, showSession))
+		if isRestartCoverageWarning(row) {
+			continue
+		}
+		directory := restartDirectory{member: row.Member, cwd: restartWorkingDirectory(row)}
+		renderer.rowLines = append(renderer.rowLines, restartRow(row, pathCounts[directory] > 1))
 	}
 	slices.SortStableFunc(renderer.rowLines, func(a, b progressLine) int {
+		if order := strings.Compare(a.memberName, b.memberName); order != 0 {
+			return order
+		}
+		if order := strings.Compare(a.member, b.member); order != 0 {
+			return order
+		}
 		return strings.Compare(a.cwd, b.cwd)
 	})
 	renderer.counts = countRestartRows(rows)
@@ -287,8 +323,7 @@ func (renderer *restartRenderer) drawLocked() {
 		renderer.previous = nil
 	}
 	frame := renderer.plainFrame()
-	lines := plainLines(frame)
-	renderer.appendTransitions(lines)
+	renderer.appendTransitions(frame)
 }
 
 func (renderer *restartRenderer) terminalFrame(terminalRows int) []progressLine {
@@ -299,6 +334,9 @@ func (renderer *restartRenderer) terminalFrame(terminalRows int) []progressLine 
 		footer = restartProgressFooter
 	}
 	if terminalRows <= 2 {
+		if renderer.coverage != "" {
+			return []progressLine{{text: renderer.coverage, status: "unreachable"}}
+		}
 		text := fmt.Sprintf(
 			"%c %s, %d hidden | %s",
 			loaderFrames[renderer.frameNumber%len(loaderFrames)],
@@ -318,17 +356,26 @@ func (renderer *restartRenderer) terminalFrame(terminalRows int) []progressLine 
 	if counts.unreachable > 0 {
 		noteCount++
 	}
+	if renderer.coverage != "" {
+		noteCount++
+	}
 	maximumTargets := terminalRows - noteCount - 2
 	if maximumTargets < 0 {
 		maximumTargets = 0
 	}
+	visibleRows := renderer.rowLines
+	if len(visibleRows) > maximumTargets {
+		var hidden int
+		renderer.visibleRows, hidden = appendVisibleRestartRows(renderer.visibleRows[:0], visibleRows, maximumTargets, counts.pending)
+		visibleRows = renderer.visibleRows
+		header += fmt.Sprintf(" | %d hidden", hidden)
+	}
 	lines := renderer.frame[:0]
 	lines = append(lines, progressLine{text: header})
-	var hidden int
-	lines, hidden = appendVisibleRestartRows(lines, renderer.rowLines, maximumTargets, counts.pending)
-	if hidden > 0 {
-		lines[0].text += fmt.Sprintf(" | %d hidden", hidden)
+	if renderer.coverage != "" {
+		lines = append(lines, progressLine{text: renderer.coverage, status: "unreachable"})
 	}
+	lines = appendGroupedRestartRows(lines, visibleRows, maximumTargets-len(visibleRows))
 	lines = renderer.appendNotes(lines, footer, terminalRows-len(lines)-1)
 	renderer.frame = lines
 	return lines
@@ -344,7 +391,10 @@ func (renderer *restartRenderer) plainFrame() []progressLine {
 
 	lines := renderer.frame[:0]
 	lines = append(lines, progressLine{text: header})
-	lines = append(lines, renderer.rowLines...)
+	if renderer.coverage != "" {
+		lines = append(lines, progressLine{text: renderer.coverage, status: "unreachable"})
+	}
+	lines = appendGroupedRestartRows(lines, renderer.rowLines, len(renderer.rowLines))
 	lines = renderer.appendNotes(lines, footer, 3)
 	renderer.frame = lines
 	return lines
@@ -414,13 +464,24 @@ func (renderer *restartRenderer) writeInPlace(lines []progressLine, columns, ter
 	}
 }
 
-func (renderer *restartRenderer) appendTransitions(lines []string) {
-	for index, line := range lines {
-		if index >= len(renderer.previous) || renderer.previous[index] != line {
-			fmt.Fprintln(renderer.file, line)
+func (renderer *restartRenderer) appendTransitions(frame []progressLine) {
+	lines := plainLines(frame)
+	heading := -1
+	for index, line := range frame {
+		if line.heading {
+			heading = index
+			continue
 		}
+		if index < len(renderer.previous) && renderer.previous[index] == lines[index] {
+			continue
+		}
+		if line.member != "" && heading >= 0 {
+			fmt.Fprintln(renderer.file, lines[heading])
+			heading = -1
+		}
+		fmt.Fprintln(renderer.file, lines[index])
 	}
-	renderer.previous = append(renderer.previous[:0], lines...)
+	renderer.previous = lines
 }
 
 func (renderer *restartRenderer) elapsed() time.Duration {
@@ -455,11 +516,14 @@ func (renderer *restartRenderer) close() {
 }
 
 type progressLine struct {
-	text    string
-	status  string
-	cwd     string
-	path    string
-	details string
+	text       string
+	status     string
+	member     string
+	memberName string
+	cwd        string
+	path       string
+	details    string
+	heading    bool
 }
 
 type restartRowCounts struct {
@@ -485,8 +549,14 @@ func (counts restartRowCounts) summary(separator string, elapsed time.Duration) 
 var loaderFrames = [...]rune{'|', '/', '-', '\\'}
 
 func countRestartRows(rows []cli.Row) restartRowCounts {
-	counts := restartRowCounts{total: len(rows)}
+	var counts restartRowCounts
 	for _, row := range rows {
+		// An unavailable profile represents an unknown number of launches.
+		if row.Member != "" && row.Status == "unreachable" && row.Record == nil && row.InstanceID == "" {
+			counts.failed++
+			continue
+		}
+		counts.total++
 		switch row.Status {
 		case "restarted":
 			counts.restarted++
@@ -525,6 +595,34 @@ func appendVisibleRestartRows(lines []progressLine, rows []progressLine, maximum
 		remaining--
 	}
 	return lines, len(rows) - maximum
+}
+
+// If headings would displace a target, introduce each group inline instead.
+func appendGroupedRestartRows(lines, rows []progressLine, headingSlots int) []progressLine {
+	previous := ""
+	for _, row := range rows {
+		if row.member != previous {
+			headingSlots--
+			previous = row.member
+		}
+	}
+
+	previous = ""
+	for _, row := range rows {
+		if row.member != "" {
+			if headingSlots >= 0 {
+				if row.member != previous {
+					lines = append(lines, progressLine{text: row.memberName, heading: true})
+				}
+				row.text = "  " + row.text
+			} else if row.member != previous {
+				row.details = strings.TrimSpace(row.memberName + "  " + row.details)
+			}
+		}
+		previous = row.member
+		lines = append(lines, row)
+	}
+	return lines
 }
 
 func isPendingRestartStatus(status string) bool {

@@ -32,7 +32,10 @@ export async function runGroupCommand(ctx, command, { scope, launch, keybindings
     onInterrupt,
   })
   if (rows) {
-    notifyRows(ctx, rows, values.json === true, { format: formatGroupRows, suggestCleanup: false })
+    notifyRows(ctx, rows, values.json === true, {
+      format: (rows) => formatGroupRows(rows, action),
+      suggestCleanup: false,
+    })
   }
   if (diagnostics) {
     ctx.ui.notify(diagnostics, "warning")
@@ -46,25 +49,62 @@ export async function runGroupCommand(ctx, command, { scope, launch, keybindings
   }
 }
 
-function formatGroupRows(rows) {
-  return rows
-    .map((row) => {
-      const member = row.member ? safeTerminalText(row.member) : ""
-      const instanceId = row.instanceId ?? row.record?.instanceId
-      let detail
-      if (!instanceId) {
-        const status = row.status === "empty" ? "online (no participating sessions)" : row.status
-        detail = [status, row.error].filter(Boolean).map(safeTerminalText).join("  ")
-      } else if (row.status === "submitted" && row.data) {
-        detail = `${safeTerminalText(instanceId)} submitted ${safeTerminalText(row.data.messageId)} ${safeTerminalText(row.data.delivery)}`
-      } else {
-        detail = formatRows([row])
-      }
+function formatGroupRows(rows, action) {
+  const groups = new Map()
+  const sections = []
 
-      const batch = row.batch && safeTerminalText(row.batch)
-      return [member, detail, batch].filter(Boolean).join("  ")
-    })
-    .join("\n")
+  for (const row of rows) {
+    const instanceId = row.instanceId ?? row.record?.instanceId
+    const detail = formatGroupRow(row, instanceId)
+    if (!row.member && !instanceId) {
+      sections.push([detail])
+      continue
+    }
+
+    const member = row.member || ""
+    let group = groups.get(member)
+    if (!group) {
+      const heading = formatMemberHeading(row, action)
+      group = [heading]
+      groups.set(member, group)
+      sections.push(group)
+    }
+
+    group.push(`  ${detail}`)
+  }
+
+  return sections.map((lines) => lines.join("\n")).join("\n")
+}
+
+function formatMemberHeading(row, action) {
+  if (!row.member) return "Local"
+  if (!row.memberName) return safeTerminalText(row.member)
+
+  const name = safeTerminalText(row.memberName)
+  if (action === "list" && row.memberName !== row.member) {
+    return `${name} (${safeTerminalText(row.member)})`
+  }
+
+  return name
+}
+
+function formatGroupRow(row, instanceId) {
+  let detail
+  if (!instanceId) {
+    let status = row.status
+    if (status === "empty") {
+      status = "online (no participating sessions)"
+    }
+    detail = [status, row.error].filter(Boolean).map(safeTerminalText).join("  ")
+  } else if (row.status === "submitted" && row.data) {
+    detail = `${safeTerminalText(instanceId)} submitted ${safeTerminalText(row.data.messageId)} ${safeTerminalText(row.data.delivery)}`
+  } else {
+    detail = formatRows([row])
+  }
+
+  if (!row.batch) return detail
+
+  return [detail, safeTerminalText(row.batch)].filter(Boolean).join("  ")
 }
 
 export default runGroupCommand

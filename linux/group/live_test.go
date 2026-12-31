@@ -20,6 +20,28 @@ import (
 	"github.com/klondikemarlen/omp-instance-control/protocol"
 )
 
+func TestAccountHeadingsDoNotMergeIdenticalNamesOrTrustInvalidLabels(t *testing.T) {
+	first := strings.Repeat("a", 64)
+	second := "aaaa" + strings.Repeat("b", 60)
+	third := strings.Repeat("c", 64)
+	members := []memberSnapshot{
+		{transport: memberTransport{peer: Peer{Key: first}}, name: "bob@host:work"},
+		{transport: memberTransport{peer: Peer{Key: second}}, name: "bob@host:work"},
+		{transport: memberTransport{peer: Peer{Key: third}}, name: "alice\nrestarted"},
+	}
+	nameMembers(members)
+	rows := listMembers(members, false)
+	if len(rows) != 3 || rows[0].Member != words(first) || rows[1].Member != words(second) ||
+		rows[0].MemberName == rows[1].MemberName || !strings.HasPrefix(rows[0].MemberName, "bob@host:work · ") ||
+		!strings.HasPrefix(rows[1].MemberName, "bob@host:work · ") {
+		t.Fatalf("ambiguous account headings: %+v", rows)
+	}
+	if rows[2].Member != words(third) || !strings.HasPrefix(rows[2].Member, rows[2].MemberName+"-") ||
+		strings.Count(rows[2].MemberName, "-") != 1 {
+		t.Fatalf("unsafe name did not fall back to a short fingerprint: %+v", rows[2])
+	}
+}
+
 func TestGroupTargetResolutionRejectsAmbiguousLaunches(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	first := memberSnapshot{transport: memberTransport{selected: []protocol.Record{{InstanceID: id}}}}

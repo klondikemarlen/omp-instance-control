@@ -203,7 +203,11 @@ func printGroupList(rows []cli.Row) int {
 			continue
 		}
 		if row.Member != "" {
-			fmt.Println(safeTerminalText(row.Member))
+			heading := row.Member
+			if row.MemberName != "" {
+				heading = row.MemberName + "  " + row.Member
+			}
+			fmt.Println(safeTerminalText(heading))
 		}
 		if row.Record == nil && row.Data == nil {
 			fmt.Println("  " + safeTerminalText(strings.TrimSpace(row.Status+" "+row.Error)))

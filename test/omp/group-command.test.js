@@ -269,6 +269,101 @@ switch (verb) {
   ])
 })
 
+test("when group members have multiple live sessions, OMP lists each account and fingerprint once", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb === "list") {
+  console.log(JSON.stringify([
+    {
+      member: "forest-silver-ocean-stone-breeze",
+      memberName: "dev@workstation",
+      instanceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      status: "online",
+    },
+    {
+      member: "birch-harbor-slate-cloud-flame",
+      memberName: "dev@laptop",
+      instanceId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      status: "online",
+    },
+    {
+      member: "forest-silver-ocean-stone-breeze",
+      memberName: "dev@workstation",
+      record: { instanceId: "cccccccccccccccccccccccccccccccc" },
+      status: "online",
+    },
+  ]))
+}
+if (verb === "_group-complete") {
+  console.log(JSON.stringify({ linked: true, targets: [] }))
+}
+`
+  )
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("list", helper.ctx)
+
+  // Assert
+  assert.deepEqual(helper.notifications, [
+    {
+      level: "info",
+      message: [
+        "3 reachable",
+        "dev@workstation (forest-silver-ocean-stone-breeze)",
+        "  aaaaaaaaaaaa  online",
+        "  cccccccccccc  online",
+        "dev@laptop (birch-harbor-slate-cloud-flame)",
+        "  bbbbbbbbbbbb  online",
+      ].join("\n"),
+    },
+  ])
+})
+
+test("when restarting a named member, OMP shows its account instead of its fingerprint", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb === "restart") {
+  console.log(JSON.stringify([
+    {
+      member: "forest-silver-ocean-stone-breeze",
+      memberName: "dev@workstation",
+      instanceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      status: "accepted",
+    },
+    {
+      member: "forest-silver-ocean-stone-breeze",
+      memberName: "dev@workstation",
+      instanceId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      status: "blocked",
+      error: "session busy\\ntry again after saving",
+    },
+  ]))
+  process.exitCode = 1
+}
+`
+  )
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("restart all", helper.ctx)
+
+  // Assert
+  assert.deepEqual(helper.notifications.at(-1), {
+    level: "warning",
+    message: [
+      "1 accepted, 1 blocked",
+      "dev@workstation",
+      "  aaaaaaaaaaaa  accepted",
+      "  bbbbbbbbbbbb  blocked  session busy\\u000atry again after saving",
+    ].join("\n"),
+  })
+})
+
 test("when a group list is incomplete, OMP shows the rows before the diagnostic without suggesting local cleanup", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(
@@ -278,6 +373,7 @@ if (verb === "list") {
   console.log(JSON.stringify([
     { member: "forest-silver-ocean-stone-breeze", status: "empty" },
     { member: "birch-harbor-slate-cloud-flame", status: "unreachable", error: "route unavailable" },
+    { status: "batch", batch: "1 restarted" },
   ]))
   console.error("Group list incomplete")
   process.exitCode = 1
@@ -296,8 +392,14 @@ if (verb === "_group-complete") {
   assert.deepEqual(helper.notifications, [
     {
       level: "warning",
-      message:
-        "1 empty, 1 unreachable\nforest-silver-ocean-stone-breeze  online (no participating sessions)\nbirch-harbor-slate-cloud-flame  unreachable  route unavailable",
+      message: [
+        "1 empty, 1 unreachable, 1 batch",
+        "forest-silver-ocean-stone-breeze",
+        "  online (no participating sessions)",
+        "birch-harbor-slate-cloud-flame",
+        "  unreachable  route unavailable",
+        "batch  1 restarted",
+      ].join("\n"),
     },
     { level: "warning", message: "Group list incomplete" },
   ])

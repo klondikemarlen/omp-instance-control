@@ -657,6 +657,7 @@ export function registerOmpiCommand(
               LAUNCH_ID_HELP,
               "With no target, select only this terminal.",
               "If peers are unreachable, all restarts reachable targets and reports incomplete coverage.",
+              "If membership is unavailable, all restarts only this profile and reports the gap.",
               "Without now, OMP settles active and queued work without sending a message, then replaces the native wrapper and OMP. Explicit exit suppresses relaunch.",
               "With now, the same wrapper interrupts and reloads OMP and its plugins, then continues the unfinished request. Unsaved work may be lost.",
               "Ctrl-C in a restart progress view stops observation only.",

@@ -69,6 +69,7 @@ type request struct {
 type reply struct {
 	Rows         []cli.Row
 	Records      []protocol.Record
+	MemberName   string `json:",omitempty"`
 	Response     protocol.Response
 	Batch        string
 	Done, Exited bool
