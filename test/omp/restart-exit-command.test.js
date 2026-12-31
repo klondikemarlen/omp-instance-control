@@ -42,9 +42,11 @@ test(
           await transport.removeRecord(exitedId)
         },
       })
+      const expectedReplacements = new Map()
       for (let index = 0; index < 13; index += 1) {
         const peerId = index.toString(16).padStart(32, "a")
         const replacementId = index.toString(16).padStart(32, "b")
+        expectedReplacements.set(peerId, replacementId)
         await fixture.addPeer(scope, peerId, ctx.cwd, {
           async onRestart(request) {
             await fixture.addPeer(scope, replacementId, ctx.cwd, {
@@ -73,7 +75,10 @@ test(
       assert.equal(notifications[0].level, "info")
       const rows = JSON.parse(notifications[0].message)
       assert.equal(rows.length, 14)
-      assert.equal(rows.filter((row) => row.status === "restarted").length, 13)
+      const restarted = rows.filter((row) => row.status === "restarted")
+      assert.equal(restarted.length, 13)
+      const replacements = new Map(restarted.map((row) => [row.instanceId, row.data.instanceId]))
+      assert.deepEqual(replacements, expectedReplacements)
       const exited = rows.find((row) => row.instanceId === exitedId)
       assert.equal(exited.status, "exited")
       assert.equal(exited.error, undefined)

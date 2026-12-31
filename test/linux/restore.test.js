@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -23,12 +24,14 @@ async function createFixture(t) {
   const sessionFile = path.join(root, "session.jsonl")
   await mkdir(cwd)
   await writeFile(sessionFile, "persisted session\n", { mode: 0o644 })
+  const configRoot = path.join(root, "config")
+  const agentDir = path.join(root, "agent")
   const scope = getScope({
     cwd,
     env: {
       HOME: root,
-      PI_CONFIG_DIR: path.join(root, "config"),
-      PI_CODING_AGENT_DIR: path.join(root, "agent"),
+      PI_CONFIG_DIR: configRoot,
+      PI_CODING_AGENT_DIR: agentDir,
     },
   })
 
@@ -36,6 +39,8 @@ async function createFixture(t) {
 }
 
 function createSnapshot(fixture, restoreId, sessionId, sessionFile = fixture.sessionFile) {
+  const updatedAt = new Date().toISOString()
+
   return {
     version: 1,
     restoreId,
@@ -59,7 +64,7 @@ function createSnapshot(fixture, restoreId, sessionId, sessionFile = fixture.ses
       pid: 999998,
       startTime: "1",
     },
-    updatedAt: new Date().toISOString(),
+    updatedAt,
   }
 }
 
@@ -134,18 +139,37 @@ test("when a saved file disappears, saving its session under another name is ref
   )
 })
 
-test("when the launcher is gone but its OMP agent remains alive, named restore is refused", async () => {
+test("when the launcher exited on this boot, a live OMP agent still prevents restore", async () => {
   // Arrange
-  const stoppedLauncher = {
-    bootId: "00000000-0000-0000-0000-000000000000",
-    pid: 999999,
+  const liveAgent = await getCurrentAgentOwner()
+  const launcher = spawnSync("/bin/true")
+  if (launcher.error) throw launcher.error
+
+  const exitedLauncher = {
+    bootId: liveAgent.bootId,
+    pid: launcher.pid,
     startTime: "1",
   }
-  const liveAgent = await getCurrentAgentOwner()
 
   // Act / Assert
   await assert.rejects(
-    assertRestoreOwnersNotLive(stoppedLauncher, liveAgent),
+    assertRestoreOwnersNotLive(exitedLauncher, liveAgent),
+    /OMP agent that owns this saved session is still running/
+  )
+})
+
+test("when the launcher belongs to a previous boot, a live OMP agent still prevents restore", async () => {
+  // Arrange
+  const liveAgent = await getCurrentAgentOwner()
+  const previousLauncher = {
+    bootId: "00000000-0000-0000-0000-000000000000",
+    pid: liveAgent.pid,
+    startTime: liveAgent.startTime,
+  }
+
+  // Act / Assert
+  await assert.rejects(
+    assertRestoreOwnersNotLive(previousLauncher, liveAgent),
     /OMP agent that owns this saved session is still running/
   )
 })
@@ -171,7 +195,8 @@ test("when the restore name is the reserved save command, validation refuses it"
 
 test("when restore names fall outside the permitted syntax, validation refuses them", () => {
   // Arrange
-  const invalidNames = ["../work", "-work", "", "a".repeat(65)]
+  const tooLong = "a".repeat(65)
+  const invalidNames = ["../work", "-work", "", tooLong]
 
   // Act / Assert
   for (const name of invalidNames) {
