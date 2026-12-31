@@ -50,6 +50,8 @@ Start a fresh OMP process afterward. This adds peer controls, not an endpoint or
 
 ## Pair Trusted Profiles
 
+**Before first use of `identity` or `join` on different machines**, set `OMPI_CONTROL_ADDRESS` on each side to its own stable private IP. Allow the displayed TCP ports only across your private network. The default is loopback for accounts on one machine. Changing the variable later does not move an existing identity. Keep private identity and membership state under the profile's agent directory private; do not copy it to another profile.
+
 Check `ompi control version` on both sides and use `ompi control help join` for the installed pairing procedure. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). Do not mix versions during pairing.
 
 **Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
