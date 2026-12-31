@@ -1,3 +1,10 @@
+omp-instance-control (8.1.1) resolute; urgency=medium
+
+  * Separate group output formatting from slash command execution.
+  * Check that failed group restarts are not retried locally.
+
+ -- Marlen Brunner <klondikemarlen@gmail.com>  Thu, 31 Dec 2026 14:23:00 -0700
+
 omp-instance-control (8.1.0) resolute; urgency=medium
 
   * Restart local sessions during an incomplete control group upgrade.
