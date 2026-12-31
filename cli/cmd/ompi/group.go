@@ -35,8 +35,9 @@ Remote joins require strict noninteractive SSH in both directions.
 All members can pair, merge groups and control participating terminals.
 Leave withdraws your profile. Revoke withdraws any other member by its
 fingerprint (see list), even if it is offline. Confirm each withdrawal;
-returning requires fresh pairing. Membership changes require all current
-member services, except the departing profile on withdrawal.
+returning requires fresh pairing. To merge groups or leave, all member
+services must be reachable, including yours. Only revoke can proceed
+without the member being removed.
 `
 
 type groupDialog struct {

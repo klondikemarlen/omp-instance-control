@@ -20,7 +20,7 @@ export const PAIRING_HELP = {
   leave: [
     "Usage: /ompi leave [--profile NAME]",
     "Confirm withdrawal of this profile without closing its local sessions.",
-    "All remaining services must be reachable. Returning requires fresh pairing.",
+    "All services, including yours, must be reachable. Returning requires fresh pairing.",
   ],
   revoke: [
     "Usage: /ompi revoke WORDS [--profile NAME]",
