@@ -28,7 +28,8 @@ async function prepareGroupCommand(t, nativeSource, { profile, managed = false }
 const { appendFileSync } = require("node:fs")
 const args = process.argv.slice(2)
 const verb = args[1]
-appendFileSync(${JSON.stringify(audit)}, JSON.stringify({
+const audit = ${JSON.stringify(audit)}
+appendFileSync(audit, JSON.stringify({
   args, cwd: process.cwd(), configRoot: process.env.PI_CONFIG_DIR,
 }) + "\\n")
 ${nativeSource}
@@ -97,7 +98,7 @@ requestConnection()
 
 test("when Ctrl-C cancels a join wait, OMP stops its helper and removes the input listener", async (t) => {
   // Arrange
-  const { command, ctx, notifications } = await prepareGroupCommand(
+  const { command, ctx, notifications, nativeCalls } = await prepareGroupCommand(
     t,
     `
 if (verb !== "join") process.exit(9)
@@ -106,7 +107,8 @@ setTimeout(() => {
   process.exit(2)
 }, 5000)
 process.on("SIGINT", () => {
-  console.error("Join cancelled by operator")
+  appendFileSync(audit, JSON.stringify({ signal: "SIGINT" }) + "\\n")
+  console.error("Private cancellation diagnostic")
   process.exit(1)
 })
 process.stdin.resume()
@@ -142,7 +144,11 @@ console.log(JSON.stringify({ kind: "waiting", text: "Waiting for peer to join" }
 
   // Assert
   assert.deepEqual(consumed, { consume: true })
-  assert.deepEqual(notifications.at(-1), { message: "Join cancelled by operator", level: "info" })
+  assert.deepEqual((await nativeCalls()).at(-1), { signal: "SIGINT" })
+  assert.deepEqual(notifications, [
+    { message: "Waiting for peer to join\nPress Ctrl-C to cancel.", level: "info" },
+    { message: "Join interrupted.", level: "info" },
+  ])
   assert.equal(terminalInput, undefined)
 })
 

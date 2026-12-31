@@ -70,7 +70,7 @@ export async function runGroupPairing(ctx, operation, target, scope, launch, key
     const code = await closed.promise
     if (code === 0) return
     if (interrupted) {
-      ctx.ui.notify(safePrompt(stderr.trim()) || "Join interrupted.", "info")
+      ctx.ui.notify("Join interrupted.", "info")
       return
     }
     throw helperError(spawnError, stderr, operation)
