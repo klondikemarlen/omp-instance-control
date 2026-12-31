@@ -9,27 +9,25 @@ config:
     rankSpacing: 42
 ---
 flowchart TB
-    words["join WORDS<br/>Expected fingerprint"]
-    file["join PATH<br/>Explicit card file"]
-    pending{"One local, unexpired<br/>pending match?"}
-    ask["Ask for the specific card<br/>No guess or public lookup"]
-    read["Read the selected file"]
-    check{"Valid card and attempt?<br/>Expected words match if given?"}
-    show["Show identity for verification<br/>Wait for an explicit decision"]
-    stop["Stop without contact"]
-    words --> pending
-    pending -->|Yes| check
-    pending -->|None or ambiguous| ask
-    ask --> read
-    file --> read
-    read --> check
-    check -->|Yes| show
+    target["join USER@HOST"]
+    local{"Local hostname<br/>or localhost?"}
+    socket["Temporary Unix socket<br/>Linux verifies both account IDs"]
+    remote["OpenSSH in both directions<br/>Existing logins and known host keys"]
+    check{"Both accounts verified?"}
+    tls["Mutual TLS 1.3 verifies profile keys<br/>Review the membership"]
+    stop["Stop without pairing"]
+    target --> local
+    local -->|Yes| socket
+    local -->|No| remote
+    socket --> check
+    remote --> check
+    check -->|Yes| tls
     check -->|No| stop
     classDef step fill:#f3f6fa,stroke:#64748b,color:#172a42
     classDef decision fill:#203856,stroke:#203856,color:#ffffff
     classDef valid fill:#d5f5ea,stroke:#147362,color:#064d42,stroke-width:2px
     classDef refused fill:#fff1dd,stroke:#b36717,color:#733e12
-    class words,file,ask,read step
-    class pending,check decision
-    class show valid
+    class target,socket,remote step
+    class local,check decision
+    class tls valid
     class stop refused
