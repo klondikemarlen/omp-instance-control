@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Breaking change in 8.0.0:** every member of an existing or new group can add or revoke any other member. [Upgrade the group together](_Design/control-group/README.md#migration-from-the-home-based-roster) while the former homes are reachable. Migration is automatic and one-way: reinstalling 7 cannot read converted membership state. No new approvals are required for the upgrade. After migration, reachable peers can work without the founder. Use full launch IDs when discovery is incomplete.
-- Joining requires all current members’ services online. Removing a profile requires all remaining services, not the removed profile. Running reciprocal `join` again for connected profiles confirms the connection without changing membership.
+- Merging groups or leaving requires all member services to be reachable, including yours. Only `revoke` can remove an offline profile; every remaining service must be reachable. Running reciprocal `join` again for connected profiles confirms the connection without changing membership.
 
 ## 7.0.1
 

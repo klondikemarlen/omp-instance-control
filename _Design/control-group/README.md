@@ -44,7 +44,11 @@ A merge enrolls the full union, not just the two profiles issuing `join`. Only e
 
 ## One Membership Decision
 
-Each profile service stores the same roster and revision in steady state. For one membership change, the initiating profile's service coordinates the transaction; it has no lasting role. For a join, approvals bind the two operators to the exchange and the same complete union of the reviewed rosters. A changed revision invalidates the proposal. All existing services must prepare the join; the other members do not approve it separately. Withdrawal instead requires every service except the departing profile and explicit confirmation of the profile being removed.
+Each profile service stores the same roster and revision in steady state. The initiating service coordinates one change, not the group. Each participant must be able to reach it to verify the proposal and recover the decision.
+
+- **Merge:** All services in both groups participate. Only the two operators approve the exchange and the complete union of the reviewed rosters. A changed revision invalidates the proposal.
+- **Leave:** Your departing profile coordinates the change. Keep it and every remaining service reachable until they finish.
+- **Revoke:** You coordinate the change with all other remaining members. Only the revoked profile may be offline.
 
 A prepared service freezes conflicting membership changes and cross-profile admissions. The coordinator durably records one decision: commit after every required service prepares, or abort. Each prepared peer stays frozen until it retrieves the decision from the pinned coordinator and applies it locally. On commit it installs the new roster; on abort it keeps the old one. A timeout is not evidence of either outcome.
 
@@ -53,8 +57,10 @@ A prepared service freezes conflicting membership changes and cross-profile admi
 `membership changed; run list on each unconfirmed profile` means the change committed but not every profile confirmed it. By contrast, `membership changed; check list before retrying` means a repeat join could not verify the current roster. It does **not** confirm a commit.
 
 1. Restore the initiating service and its private routes. Run `ompi control list` on the initiating profile and, for a join, on the other operator's profile. Seeing the new roster on both sides does not mean every peer has applied it.
-2. Run `ompi control list` on each unconfirmed profile so it can retrieve and apply the decision. If the final acknowledgement was lost or the list of affected peers is unavailable, check **every profile in the reviewed union**, including those whose operators did not approve the join themselves. For an interrupted withdrawal, check every remaining profile.
-3. Verify the resulting rosters before retrying. If the decision is still pending, keep the initiating service available and check again after the proposal expires. Only that service can abort an expired, undecided change. Local-only results or an unreachable service do not establish the outcome.
+2. Run `ompi control list` on each unconfirmed profile to retrieve and apply the decision. **Even a reported preparation failure can leave a peer frozen** if it missed the abort. After a preparation error, lost acknowledgement or incomplete list of affected profiles, run `list` on every profile that could have prepared: both groups for a merge, all members for `leave`, or all except the target for `revoke`.
+3. If the decision is pending, keep the initiating service available and check again after the proposal expires. Only that service can abort an expired, undecided change. Verify the resulting membership on each participant before retrying.
+
+When a two-member group dissolves, the remaining profile returns to ordinary local output: only its own sessions, possibly none, with no group error. Check that survivor; a revoked profile need not come online. Local rows accompanied by a `group` entry marked `unreachable` are fallback results, **not** confirmation of withdrawal.
 
 ### Migration From the Home-Based Roster
 
@@ -86,7 +92,7 @@ Use mutual TLS 1.3 with exact profile key pins. A private network provides reach
 
 Each profile's service sends its own live requests directly to the selected peers. The receiver authenticates the requesting member and checks the exact roster revision before redeeming a one-use admission bound to that receiver and request. The receiver alone resolves its scoped local registrations and uses its private Unix socket. There is no generic remote command or socket proxy.
 
-Use `ompi control leave` to withdraw your profile or `ompi control revoke WORDS` to remove another member, even one that is offline. Replace `WORDS` with the member's fingerprint from `ompi control list`. Check the departing key and remaining members before confirming. All remaining services must be reachable.
+Use `ompi control leave` to withdraw your profile or `ompi control revoke WORDS` to remove another member, even one that is offline. Replace `WORDS` with the member's fingerprint from `ompi control list`. Check the [required connections](#one-membership-decision), departing key and remaining members before confirming.
 
 Both commands end membership, not just the connection. Local sessions stay open. Returning requires fresh mutual pairing. A revoked profile cannot regain access with its old roster. Withdrawal blocks new admissions, but already admitted work may finish. If confirmation is missing, [check the decision before retrying](#one-membership-decision).
 
