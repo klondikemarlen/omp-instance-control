@@ -46,7 +46,7 @@ Each profile service stores the same roster and revision in steady state. For on
 
 A prepared service freezes conflicting membership changes and cross-profile admissions until it learns the decision. The coordinator durably records one decision: commit after every required service prepares, or abort. Commit installs the same new roster across the remaining participants; abort preserves the old rosters. A prepared service recovers the recorded decision from the coordinator at its pinned route. No timeout, redirect or proposed older roster can stand in for that decision; when it is unknown, the service stays frozen for group operations.
 
-**A missing confirmation is not a rollback.** If the command says membership changed but names a peer that has not confirmed it, the decision is already committed. That peer may still be frozen. Reconnect it to the initiating service and run `ompi control list` on the named peer to recover the decision. If the final join acknowledgement was lost, check `list` on both sides. Do not repeat a join or withdrawal while its outcome is unknown.
+**A missing confirmation is not a rollback.** If the command says membership changed, the decision is already committed. Several peers may still be frozen. Reconnect each affected profile to the initiating service and run `ompi control list` on each one to recover the decision. If the final join acknowledgement was lost, check `list` on both sides. Do not repeat a join or withdrawal while its outcome is unknown.
 
 ### Migration From the Home-Based Roster
 

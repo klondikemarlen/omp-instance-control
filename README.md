@@ -62,7 +62,7 @@ Until you pair, commands stay local. Upgrade and relaunch existing sessions befo
 
 After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. Cleanup, restore and recovery stay local.
 
-**On ompi 7**, only the enrolled administrator of each existing group can pair it with another profile. If the home is down, use full local launch IDs; incomplete lookups cannot identify remote targets. See the [ompi 7 pairing and recovery diagrams](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/_Design/control-group/README.md).
+**On ompi 7**, only the enrolled administrator of each existing group can pair it with another profile. After reboot, also run `ompi control list` on the group home, even if that profile has left. If the home is down, use full local launch IDs; incomplete lookups cannot identify remote targets. See the [ompi 7 pairing and recovery diagrams](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/_Design/control-group/README.md).
 
 ## Usage
 
