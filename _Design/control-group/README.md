@@ -26,9 +26,9 @@ Use `ompi control join USER@HOST` in the shell and `/ompi join USER@HOST` in man
 
 ## What Joining Changes
 
-![Two groups prepare one decision. After commit, each profile has the same roster and equal rights.](merge.png)
+![Two groups prepare one decision. Each profile gains equal rights in the combined group when it applies the committed roster.](merge.png)
 
-[Edit the merge diagram](merge.mmd)
+[Recover unconfirmed profiles](#one-membership-decision) · [Edit the merge diagram](merge.mmd)
 
 A merge enrolls the full union, not just the two profiles issuing `join`. Only enrolled profiles and their current and future launches are in scope. Every member has the same rights: pair, merge, leave, revoke any other member, and use live controls. There is no special founder or successor. `list` distinguishes an online profile with no sessions from an unreachable one. Bare `/ompi restart` still means this managed terminal; cleanup, restore and recovery stay local.
 
@@ -44,7 +44,7 @@ A merge enrolls the full union, not just the two profiles issuing `join`. Only e
 
 Each profile service stores the same roster and revision in steady state. For one membership change, the initiating profile's service coordinates the transaction; it has no lasting role. For a join, approvals bind the two operators to the exchange and the same complete union of the reviewed rosters. A changed revision invalidates the proposal. All existing services must prepare the join; the other members do not approve it separately. Withdrawal instead requires every service except the departing profile and explicit confirmation of the profile being removed.
 
-A prepared service freezes conflicting membership changes and cross-profile admissions until it learns the decision. The coordinator durably records one decision: commit after every required service prepares, or abort. Commit installs the same new roster across the remaining participants; abort preserves the old rosters. A prepared service recovers the recorded decision from the coordinator at its pinned route. No timeout, redirect or proposed older roster can stand in for that decision; when it is unknown, the service stays frozen for group operations.
+A prepared service freezes conflicting membership changes and cross-profile admissions. The coordinator durably records one decision: commit after every required service prepares, or abort. Each prepared peer stays frozen until it retrieves the decision from the pinned coordinator and applies it locally. On commit it installs the new roster; on abort it keeps the old one. A timeout is not evidence of either outcome.
 
 **A missing confirmation is not a rollback.** If the command says membership changed, the decision is already committed. Several peers may still be frozen. Reconnect each affected profile to the initiating service and run `ompi control list` on each one to recover the decision. If the final join acknowledgement was lost, check `list` on both sides. Do not repeat a join or withdrawal while its outcome is unknown.
 
