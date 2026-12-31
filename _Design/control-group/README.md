@@ -46,11 +46,15 @@ Each profile service stores the same roster and revision in steady state. For on
 
 A prepared service freezes conflicting membership changes and cross-profile admissions until it learns the decision. The coordinator durably records one decision: commit after every required service prepares, or abort. Commit installs the same new roster across the remaining participants; abort preserves the old rosters. A prepared service recovers the recorded decision from the coordinator at its pinned route. No timeout, redirect or proposed older roster can stand in for that decision; when it is unknown, the service stays frozen for group operations.
 
+**A missing confirmation is not a rollback.** If the command says membership changed but names a peer that has not confirmed it, the decision is already committed. That peer may still be frozen. Reconnect it to the initiating service and run `ompi control list` on the named peer to recover the decision. If the final join acknowledgement was lost, check `list` on both sides. Do not repeat a join or withdrawal while its outcome is unknown.
+
 ### Migration From the Home-Based Roster
 
 Before upgrading, check that you trust every existing member to add or revoke others. Upgrade ompi and its adapter on all participating accounts. Run `ompi control list` on the former home first, then on each other enrolled profile (add `--profile NAME` for a named profile). Relaunch OMP sessions to load the new adapter.
 
-Each migrating profile must reach its original pinned home service to import the roster. Import preserves keys and enrollment without another approval or reciprocal `join`. If the original roster or a pending decision cannot be verified, restore the missing service or private route and retry `list`. Do not edit membership files or re-pair to bypass migration. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol.
+Each migrating profile starts with its pinned home. **Previously merged groups may need more than the final home.** If a profile still points to an earlier home, upgrade and wake every service along that chain with `ompi control list`, even if a former home has since left the group. Restore the private routes between the migrating profile and those services, then retry `list` on the migrating profile.
+
+Import preserves keys and enrollment without another approval or reciprocal `join`. If a previous join decision is pending, reconnect the upgraded service that recorded it and retry `list`. Do not edit membership files or re-pair to bypass migration. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol.
 
 ## Connections and Withdrawal
 
