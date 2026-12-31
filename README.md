@@ -62,7 +62,7 @@ Until you pair, commands stay local. Upgrade and relaunch existing sessions befo
 
 After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. Cleanup, restore and recovery stay local.
 
-**On ompi 7**, only the enrolled administrator of each existing group can pair it with another profile. After reboot, also run `ompi control list` on the group home, even if that profile has left. If the home is down, use full local launch IDs; incomplete lookups cannot identify remote targets. See the [ompi 7 pairing and recovery diagrams](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/_Design/control-group/README.md).
+**On ompi 7**, only the enrolled administrator of each existing group can pair it with another profile. After reboot, also run `ompi control list` on the group home, even if that profile has left. See the [ompi 7 pairing and recovery diagrams](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/_Design/control-group/README.md).
 
 ## Usage
 
@@ -107,6 +107,8 @@ Ordinary restart injects no preparation or continuation messages and needs no mo
 Restart rejects a missing, non-directory, or inaccessible working directory without closing OMP. A restart waiting for transcript persistence checks the directory again before requesting shutdown. These checks do not eliminate filesystem or executable failures after shutdown has begun.
 
 The default list groups peers by working directory. Each row shows a short launch ID, state, and live session title when available; unreachable peers retain a concise failure reason. Use `--json` for full IDs, paths, versions, and restart history. A short ID from the list or status line can select a peer: `ompi control restart 906e493e` or `/ompi restart 906e493e`. A lowercase hexadecimal prefix is allowed only with complete discovery and must match exactly one registration in the scope, including stale registrations. Launch IDs change after relaunch; they are not conversation IDs.
+
+**Incomplete discovery on ompi 7:** If the home responds but cannot discover every member, it refuses `send`, `steer` and single-target `restart` even for a reachable target's full ID. Restore the missing services and routes, then check `ompi control list` again. If the home itself is unavailable before submission, you can still target a local launch by its full ID. An unknown outcome after submission is not a local retry: check the target before repeating the command.
 
 `data.sendContext` in list JSON reports the online child's loaded Send Context version and routing protocol, not the installed package or OMP version. The adapter emits `null` when health metadata is unavailable; older status payloads remain unchanged. Read-only `/health` queries do not claim focus, send prompts, invoke `/ide`, or restart sessions.
 
