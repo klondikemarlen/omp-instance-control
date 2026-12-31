@@ -185,42 +185,25 @@ if (verb === "_group-complete") {
   assert.deepEqual(candidates, [])
 })
 
-test("when linked, live commands and completions use the verified launcher", async (t) => {
+test("when linked, completion offers only the verified launcher's targets for the selected profile", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(
     t,
     `
-switch (verb) {
-  case "_group-start": break
-  case "_group-complete":
-    console.log(JSON.stringify({ linked: true, members: [${JSON.stringify(peerWords)}], targets: [${JSON.stringify(remoteId)}] }))
-    break
-  case "list":
-    console.log(JSON.stringify([
-      { member: ${JSON.stringify(peerWords)}, status: "empty" },
-      { member: "birch-harbor-slate-cloud-flame", status: "unreachable" },
-    ]))
-    process.exitCode = 1
-    break
-  case "steer":
-    console.log(JSON.stringify({ instanceId: args[6], status: "submitted", data: { messageId: "test-message", delivery: "steer" } }))
-    break
-  case "restart":
-    console.log(JSON.stringify([{ instanceId: ${JSON.stringify(remoteId)}, status: "accepted" }]))
-    break
-  default: process.exitCode = 9
-}
+if (verb !== "_group-complete") process.exit(9)
+console.log(JSON.stringify({ linked: true, members: [${JSON.stringify(peerWords)}], targets: [${JSON.stringify(remoteId)}] }))
 `,
     { managed: true, profile: "work" }
   )
-  const { command, ctx, fixture, notifications, scope } = helper
+  const { command, ctx, fixture, scope } = helper
   const localId = "b".repeat(32)
   await fixture.addPeer(scope, localId)
   await helper.createGroupState()
 
-  // Act and Assert
+  // Act
   await helper.refreshCompletions(ctx)
 
+  // Assert
   assert.deepEqual(
     command.getArgumentCompletions("revoke forest").map((item) => item.value),
     [`revoke ${peerWords}`]
@@ -231,40 +214,86 @@ switch (verb) {
   )
   assert.deepEqual(command.getArgumentCompletions("restart b"), [])
   assert.deepEqual(command.getArgumentCompletions("send --profile default a"), [])
+})
 
-  const text = " --profile ignored\n'$(whoami)' still literal  "
-  await command.handler("list --json", ctx)
-  await command.handler(`steer ${remoteId} ${text}`, ctx)
-  await command.handler("restart all now --json", ctx)
-
-  const calls = await helper.nativeCalls()
-  assert.deepEqual(calls.filter(({ args }) => args[1] === "steer")[0].args, [
-    "control",
-    "steer",
-    "--profile",
-    "work",
-    "--json",
-    "--group-aware",
-    remoteId,
-    text,
-  ])
-  assert.deepEqual(calls.filter(({ args }) => args[1] === "restart")[0].args, [
-    "control",
-    "restart",
-    "--profile",
-    "work",
-    "--json",
-    "--group-aware",
-    "all",
-    "now",
-  ])
-  assert.deepEqual(
-    JSON.parse(notifications[0].message).map((row) => row.status),
-    ["empty", "unreachable"]
+test("when the verified launcher returns a partial list, OMP preserves both JSON rows and warns", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb !== "list") process.exit(9)
+console.log(JSON.stringify([
+  { member: ${JSON.stringify(peerWords)}, status: "empty" },
+  { member: "birch-harbor-slate-cloud-flame", status: "unreachable" },
+]))
+process.exitCode = 1
+`,
+    { managed: true, profile: "work" }
   )
-  assert.equal(notifications[0].level, "warning")
-  assert.match(notifications[1].message, /submitted test-message steer/)
-  assert.deepEqual(JSON.parse(notifications.at(-1).message), [
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("list --json", helper.ctx)
+
+  // Assert
+  assert.deepEqual(JSON.parse(helper.notifications[0].message), [
+    { member: peerWords, status: "empty" },
+    { member: "birch-harbor-slate-cloud-flame", status: "unreachable" },
+  ])
+  assert.equal(helper.notifications[0].level, "warning")
+})
+
+test("when steering a linked session, the verified launcher receives the literal message", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb !== "steer") process.exit(9)
+console.log(JSON.stringify({ instanceId: args[6], status: "submitted", data: { messageId: "test-message", delivery: "steer" } }))
+`,
+    { managed: true, profile: "work" }
+  )
+  await helper.createGroupState()
+  const text = " --profile ignored\n'$(whoami)' still literal  "
+
+  // Act
+  await helper.command.handler(`steer ${remoteId} ${text}`, helper.ctx)
+
+  // Assert
+  assert.deepEqual(await helper.nativeCalls(), [
+    {
+      args: ["control", "steer", "--profile", "work", "--json", "--group-aware", remoteId, text],
+      cwd: helper.ctx.cwd,
+      configRoot: helper.scope.configRoot,
+    },
+  ])
+  assert.match(helper.notifications.at(-1).message, /submitted test-message steer/)
+})
+
+test("when restarting all now, OMP reports acceptance from the verified launcher", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb !== "restart") process.exit(9)
+console.log(JSON.stringify([{ instanceId: ${JSON.stringify(remoteId)}, status: "accepted" }]))
+`,
+    { managed: true, profile: "work" }
+  )
+  await helper.createGroupState()
+
+  // Act
+  await helper.command.handler("restart all now --json", helper.ctx)
+
+  // Assert
+  assert.deepEqual(await helper.nativeCalls(), [
+    {
+      args: ["control", "restart", "--profile", "work", "--json", "--group-aware", "all", "now"],
+      cwd: helper.ctx.cwd,
+      configRoot: helper.scope.configRoot,
+    },
+  ])
+  assert.deepEqual(JSON.parse(helper.notifications.at(-1).message), [
     { instanceId: remoteId, status: "accepted" },
   ])
 })
@@ -502,16 +531,51 @@ if (args.includes("--group-aware")) {
 `
   )
   await helper.createGroupState()
+  const local = await helper.fixture.addPeer(helper.scope, "b".repeat(32))
 
   // Act
   await helper.command.handler("restart all", helper.ctx)
 
   // Assert
-  assert.deepEqual(
-    (await helper.nativeCalls()).map(({ args }) => args.slice(1)),
-    [["restart", "--profile", "default", "--json", "--group-aware", "all"]]
-  )
+  assert.deepEqual(await helper.nativeCalls(), [
+    {
+      args: ["control", "restart", "--profile", "default", "--json", "--group-aware", "all"],
+      cwd: helper.ctx.cwd,
+      configRoot: helper.scope.configRoot,
+    },
+  ])
   assert.match(helper.notifications.at(-1).message, /Install or update the native ompi helper/)
+  assert.deepEqual(local.requests, [])
+})
+
+test("when the group restart outcome is unknown, OMP warns without retrying locally", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+console.error("group restart outcome unknown; check list before retrying: EOF")
+process.exitCode = 1
+`
+  )
+  await helper.createGroupState()
+  const local = await helper.fixture.addPeer(helper.scope, "b".repeat(32))
+
+  // Act
+  await helper.command.handler("restart all", helper.ctx)
+
+  // Assert
+  assert.deepEqual(await helper.nativeCalls(), [
+    {
+      args: ["control", "restart", "--profile", "default", "--json", "--group-aware", "all"],
+      cwd: helper.ctx.cwd,
+      configRoot: helper.scope.configRoot,
+    },
+  ])
+  assert.deepEqual(helper.notifications.at(-1), {
+    level: "error",
+    message: "group restart outcome unknown; check list before retrying: EOF",
+  })
+  assert.deepEqual(local.requests, [])
 })
 
 test("when displaying identity, OMP shows the fingerprint in the local review", async (t) => {
