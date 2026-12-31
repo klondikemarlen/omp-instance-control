@@ -14,7 +14,7 @@ ompi control restart
   └─ <instance ID> ─┴─ now   → emergency restart of the selected target(s)
 ```
 
-`<instance ID>` means one scoped launch ID or an unambiguous hexadecimal prefix. Both target branches accept either ending. The shell has no implicit current terminal. Scoped discovery and completion must not wait on a stalled child's extension to offer `now` after a target. Tab never initiates a restart.
+`<instance ID>` means one scoped launch ID or, with complete discovery, an unambiguous hexadecimal prefix. Both target branches accept either ending. The shell has no implicit current terminal. Scoped discovery and completion must not wait on a stalled child's extension to offer `now` after a target. Tab never initiates a restart.
 
 - Complete `control` → `restart` → `all` or scoped ID in Bash. The slash action starts at `restart` and additionally offers `now` where an omitted target means self.
 - After a target, complete `n` to `now`; after `now`, offer no further positional words. Keep `--profile` and `--json` where applicable. Do not offer `--now` or `--no-wait` in the new interface.

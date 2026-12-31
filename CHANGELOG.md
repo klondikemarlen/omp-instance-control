@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+- **Breaking change in 8.0.0:** every member of an existing or new group can add or revoke any other member. Upgrade every profile and run `ompi control list` on each while the former home is reachable. Membership migrates automatically without new approvals. After migration, reachable peers can work without the founder. Use full launch IDs when discovery is incomplete.
+- Joining requires all current members’ services online. Removing a profile requires all remaining services, not the removed profile. Running reciprocal `join` again for connected profiles confirms the connection without changing membership.
+
+## 7.0.1
+
 - When `join` refuses a request because the current profile lacks administrator authority, it identifies the administrator by fingerprint or explains that the administrator has left.
+
+## 7.0.0
 
 - **Breaking change:** use `ompi control join USER@HOST` or `/ompi join USER@HOST` on both sides instead of exchanging files, words or codes. Local accounts need no login to one another. Different machines need existing noninteractive SSH access in both directions and private routes. Existing memberships remain valid. Restart unfinished invitations with the new commands.
 - `ompi control identity` and `/ompi identity` only display the active profile's identity. Redirecting output no longer creates an invitation.
