@@ -50,19 +50,19 @@ Start a fresh OMP process afterward. This adds peer controls, not an endpoint or
 
 ## Pair Trusted Profiles
 
-**Check `ompi control version` on both sides.** The released **ompi 7** uses a designated home and administrator; follow the [pinned ompi 7 guide](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/README.md#pair-trusted-profiles). For ompi 6, use the [card exchange guide](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). The instructions below are for **ompi 8**; do not pair across versions.
-
 **Choose the route before each profile's first `identity` or `join`, even if you start locally.** For one machine, keep the loopback default. If you plan to connect different machines, set `OMPI_CONTROL_ADDRESS` on each side to its own stable private IP before enrollment. Allow the displayed TCP ports only across your private network. Changing the variable later cannot migrate an existing loopback identity. Keep identity and membership state private under the profile's agent directory; do not copy it to another profile.
 
-**Pair only accounts and computers you control.** In ompi 8, every member can pair or merge the group with others, leave, or revoke any other profile, including the founder. Every member can also list your live sessions and their metadata, send messages, steer a turn and restart participating terminals. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority.
+Check `ompi control version` on both sides and use `ompi control help join` for the installed pairing procedure. For **ompi 6**, follow the [released card exchange instructions](https://github.com/klondikemarlen/omp-instance-control/blob/07dd7926e40eccb0f664acb1b34c43e9581c27f5/README.md#pair-trusted-profiles). Do not mix versions during pairing.
 
-**Already paired? Don't re-pair to upgrade.** Upgrade ompi and use a matching adapter, then wake every enrolled profile's service with `ompi control list` (add `--profile NAME` for a named profile). Each migrating profile must be able to reach the original pinned home service once to import its roster with the existing keys. Recover that service if it is unavailable; do not re-pair or edit membership files to bypass migration. After migration there is no home or administrator. Relaunch existing OMP sessions to load the new adapter.
+**Pair only accounts and computers you control.** Every member can list your live sessions and their metadata, send messages, steer a turn and restart every participating terminal. A message can start paid model work. Pairing does not grant shell access or make a message a user instruction. Software running as your account can use your authority. Before upgrading, check the [changelog](CHANGELOG.md) for changes to membership permissions.
 
-**Pairing with ompi 8:** Run `ompi control join USER@HOST` (or `/ompi join USER@HOST`) on both sides, each naming the other account. Only those two operators review and approve the exact combined roster, but all existing member services must be reachable to change it. A repeat join still needs the authenticated reciprocal exchange; if the profiles are already connected it succeeds without changing the roster. For the full walkthrough and SSH requirements, see the [pairing guide](_Design/control-group/README.md#pair-two-accounts-on-one-screen).
+**Already paired?** Compare the other profile's `ompi control identity` fingerprint with the members in `ompi control list`. If it matches, skip `join`.
 
-Until you pair, commands stay local. After pairing, `leave` withdraws this profile and `revoke WORDS` withdraws the member with that fingerprint (find it with `list`). Both require confirmation and all services other than the departing profile, which may be offline when revoked. Leaving or being revoked does not close local sessions, but returning requires fresh reciprocal pairing.
+Until you pair, commands stay local. Upgrade and relaunch existing sessions before pairing. Use the matching native helper even with the standalone plugin. The private service starts on demand and stays up independently of OMP. After reboot, launch `ompi` or run `ompi control list` on each participating profile.
 
-The private service starts on demand and stays up independently of OMP. After reboot, launch `ompi` or run `ompi control list` on each participating profile. **`restart all` and `restart all now` cover the current group**, including new launches present when requested. Reachable peers still work when others are down, but coverage is incomplete; use the full launch ID from `list --json` for an addressed action. Use `list` for the latest batch result if your own terminal restarted. Cleanup, restore and recovery stay local.
+After pairing, **`restart all` and `restart all now` include the whole group**, including future launches. An unreachable member makes a batch incomplete. Use `list` for the latest batch result if your own terminal restarted. Cleanup, restore and recovery stay local.
+
+**On ompi 7**, only the enrolled administrator of each existing group can pair it with another profile. If the home is down, use full local launch IDs; incomplete lookups cannot identify remote targets. See the [ompi 7 pairing and recovery diagrams](https://github.com/klondikemarlen/omp-instance-control/blob/2ad6b4d58817b1d5f0f873417c7f5c8e0a26ef0e/_Design/control-group/README.md).
 
 ## Usage
 
@@ -205,7 +205,7 @@ Unset `OMPI_USAGE` for future commands and start fresh terminals without it to s
 
 ### Sending Peer Messages
 
-**Have a status-line ID?** A managed terminal displays `instance 45049eda`, for example. With complete discovery, use the eight characters directly: `ompi control send 45049eda 'Please review the migration.'` No title lookup is required. If the prefix matches several instances or discovery is incomplete, nothing is sent; use the full ID from `ompi control list --json`. After a restart, use the replacement terminal’s new ID.
+**Have a status-line ID?** A managed terminal displays `instance 45049eda`, for example. From the same profile, use the eight characters directly: `ompi control send 45049eda 'Please review the migration.'` No title lookup is required. If the prefix matches several instances, nothing is sent; use a longer ID from `ompi control list --json`. After a restart, use the replacement terminal’s new ID.
 
 **Known peer in the same folder:** On OMP 19, if both interactive sessions have [`task.crossInstance`](https://github.com/can1357/oh-my-pi/blob/v19.0.1/packages/coding-agent/src/task/settings.ts#L508-L519) enabled, an agent can read `agent://peers` and write a message to `agent://<pid>` for the intended main agent. The roster shows PIDs and status, not session titles. This setting is off by default: opting in also lets participating peers read subagent outputs and send messages that can wake agents.
 

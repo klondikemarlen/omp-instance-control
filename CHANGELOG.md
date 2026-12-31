@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Breaking change in 8.0.0:** every member of an existing or new group can add or revoke any other member. Upgrade every profile and run `ompi control list` on each while the former home is reachable. Membership migrates automatically without new approvals. After migration, reachable peers can work without the founder. Use full launch IDs when discovery is incomplete.
+- **Breaking change in 8.0.0:** every member of an existing or new group can add or revoke any other member. [Upgrade the group together](_Design/control-group/README.md#migration-from-the-home-based-roster) while the former home is reachable. Membership migrates automatically without new approvals. After migration, reachable peers can work without the founder. Use full launch IDs when discovery is incomplete.
 - Joining requires all current members’ services online. Removing a profile requires all remaining services, not the removed profile. Running reciprocal `join` again for connected profiles confirms the connection without changing membership.
 
 ## 7.0.1

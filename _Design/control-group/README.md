@@ -1,6 +1,6 @@
 # One Private ompi Control Group
 
-Pair OMP profiles once, then control their current and future participating sessions as one private group. Each profile starts alone; unpaired profiles keep working locally. This is the ompi 8 design; see the [operator guide](../../README.md#pair-trusted-profiles) for installed versions and upgrade steps.
+Pair OMP profiles once, then control their current and future participating sessions as one private group. Each profile starts alone; unpaired profiles keep working locally. This is the ompi 8 design; see the [operator guide](../../README.md#pair-trusted-profiles) for installed versions or [upgrade an existing group](#migration-from-the-home-based-roster).
 
 ## Pair Two Accounts on One Screen
 
@@ -48,7 +48,9 @@ A prepared service freezes conflicting membership changes and cross-profile admi
 
 ### Migration From the Home-Based Roster
 
-For the [in-place upgrade](../../README.md#pair-trusted-profiles), the original pinned home service must be reachable once to provide the existing roster. Import preserves keys and enrollment without another approval or reciprocal `join`. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol. If the original roster or a pending decision cannot be verified, do not grant group access based on partial information.
+Before upgrading, check that you trust every existing member to add or revoke others. Upgrade ompi and its adapter on all participating accounts. Run `ompi control list` on the former home first, then on each other enrolled profile (add `--profile NAME` for a named profile). Relaunch OMP sessions to load the new adapter.
+
+Each migrating profile must reach its original pinned home service to import the roster. Import preserves keys and enrollment without another approval or reciprocal `join`. If the original roster or a pending decision cannot be verified, restore the missing service or private route and retry `list`. Do not edit membership files or re-pair to bypass migration. The old roster format is handled only for migration; ompi 8 does not use the old live-control protocol.
 
 ## Connections and Withdrawal
 
