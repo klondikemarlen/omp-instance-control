@@ -8,10 +8,12 @@ import { getScope } from "../../protocol/index.js"
 import { createCommand, createContext, createFixture } from "./command-fixture.js"
 import { createEventBus, createExtensionApi } from "./lifecycle-fixture.js"
 
+import { createGroupCompletions } from "../../omp/create-group-completions.js"
 import instanceControl from "../../omp/index.js"
 
 const peerWords = "forest-silver-ocean-stone-breeze"
 const remoteId = "a".repeat(32)
+const localId = "b".repeat(32)
 
 async function prepareGroupCommand(t, nativeSource, { profile, managed = false } = {}) {
   const fixture = await createFixture()
@@ -179,10 +181,12 @@ if (verb === "_group-complete") {
   await helper.refreshCompletions(helper.ctx)
 
   // Act
-  const candidates = helper.command.getArgumentCompletions("join forest")
+  const revoke = helper.command.getArgumentCompletions("revoke forest")
+  const join = helper.command.getArgumentCompletions("join forest")
 
   // Assert
-  assert.deepEqual(candidates, [])
+  assert.deepEqual(revoke, [{ value: `revoke ${peerWords}`, label: peerWords }])
+  assert.deepEqual(join, [])
 })
 
 test("when linked, completion offers only the verified launcher's targets for the selected profile", async (t) => {
@@ -196,7 +200,6 @@ console.log(JSON.stringify({ linked: true, members: [${JSON.stringify(peerWords)
     { managed: true, profile: "work" }
   )
   const { command, ctx, fixture, scope } = helper
-  const localId = "b".repeat(32)
   await fixture.addPeer(scope, localId)
   await helper.createGroupState()
 
@@ -221,15 +224,21 @@ test("when the verified launcher returns a partial list, OMP preserves both JSON
   const helper = await prepareGroupCommand(
     t,
     `
-if (verb !== "list") process.exit(9)
-console.log(JSON.stringify([
-  { member: ${JSON.stringify(peerWords)}, status: "empty" },
-  { member: "birch-harbor-slate-cloud-flame", status: "unreachable" },
-]))
-process.exitCode = 1
+if (verb === "_group-complete") {
+  console.log(JSON.stringify({ linked: true, members: [${JSON.stringify(peerWords)}], targets: [${JSON.stringify(remoteId)}] }))
+} else if (verb === "list") {
+  console.log(JSON.stringify([
+    { member: ${JSON.stringify(peerWords)}, status: "empty" },
+    { member: "birch-harbor-slate-cloud-flame", status: "unreachable" },
+  ]))
+  process.exitCode = 1
+} else {
+  process.exitCode = 9
+}
 `,
     { managed: true, profile: "work" }
   )
+  const local = await helper.fixture.addPeer(helper.scope, localId)
   await helper.createGroupState()
 
   // Act
@@ -241,6 +250,13 @@ process.exitCode = 1
     { member: "birch-harbor-slate-cloud-flame", status: "unreachable" },
   ])
   assert.equal(helper.notifications[0].level, "warning")
+  assert.deepEqual(helper.command.getArgumentCompletions("revoke forest"), [
+    { value: `revoke ${peerWords}`, label: peerWords },
+  ])
+  assert.deepEqual(helper.command.getArgumentCompletions("send a"), [
+    { value: `send ${remoteId}`, label: remoteId },
+  ])
+  assert.deepEqual(local.requests, [])
 })
 
 test("when steering a linked session, the verified launcher receives the literal message", async (t) => {
@@ -253,6 +269,7 @@ console.log(JSON.stringify({ instanceId: args[6], status: "submitted", data: { m
 `,
     { managed: true, profile: "work" }
   )
+  const local = await helper.fixture.addPeer(helper.scope, localId)
   await helper.createGroupState()
   const text = " --profile ignored\n'$(whoami)' still literal  "
 
@@ -268,6 +285,7 @@ console.log(JSON.stringify({ instanceId: args[6], status: "submitted", data: { m
     },
   ])
   assert.match(helper.notifications.at(-1).message, /submitted test-message steer/)
+  assert.deepEqual(local.requests, [])
 })
 
 test("when restarting all now, OMP reports acceptance from the verified launcher", async (t) => {
@@ -280,6 +298,7 @@ console.log(JSON.stringify([{ instanceId: ${JSON.stringify(remoteId)}, status: "
 `,
     { managed: true, profile: "work" }
   )
+  const local = await helper.fixture.addPeer(helper.scope, localId)
   await helper.createGroupState()
 
   // Act
@@ -296,6 +315,7 @@ console.log(JSON.stringify([{ instanceId: ${JSON.stringify(remoteId)}, status: "
   assert.deepEqual(JSON.parse(helper.notifications.at(-1).message), [
     { instanceId: remoteId, status: "accepted" },
   ])
+  assert.deepEqual(local.requests, [])
 })
 
 test("when group members have multiple live sessions, OMP lists each account and fingerprint once", async (t) => {
@@ -465,26 +485,69 @@ if (verb === "_group-complete") {
   )
 })
 
-test("when an identity is not linked, completion still offers local targets", async (t) => {
+test("when an identity leaves its group, restart completion switches from group to local targets", async (t) => {
   // Arrange
   const helper = await prepareGroupCommand(
     t,
     `
-if (verb === "_group-complete") console.log('{"linked":false,"members":[],"targets":[]}')
+const { existsSync, writeFileSync } = require("node:fs")
+if (verb === "leave") {
+  writeFileSync("left", "")
+} else if (verb === "_group-complete") {
+  const linked = !existsSync("left")
+  const targets = linked ? [${JSON.stringify(remoteId)}] : []
+  console.log(JSON.stringify({ linked, members: [], targets }))
+  process.on("exit", (code) => appendFileSync(audit, JSON.stringify({ linked, code }) + "\\n"))
+} else {
+  process.exitCode = 9
+}
 `
   )
-  const localId = "b".repeat(32)
   await helper.fixture.addPeer(helper.scope, localId)
   await helper.createGroupState()
-
-  // Act
   await helper.refreshCompletions(helper.ctx)
 
+  // Act
+  const localWhileLinked = helper.command.getArgumentCompletions("restart b")
+  const remoteWhileLinked = helper.command.getArgumentCompletions(`restart ${remoteId}`)
+  await helper.command.handler("leave", helper.ctx)
+
   // Assert
-  assert.deepEqual(
-    helper.command.getArgumentCompletions("restart b").map((item) => item.value),
-    [`restart ${localId}`]
+  assert.deepEqual(localWhileLinked, [])
+  assert.deepEqual(remoteWhileLinked, [{ value: `restart ${remoteId}`, label: remoteId }])
+  const lookups = (await helper.nativeCalls()).filter((call) => "linked" in call)
+  assert.deepEqual(lookups, [
+    { linked: true, code: 0 },
+    { linked: false, code: 0 },
+  ])
+
+  assert.deepEqual(helper.command.getArgumentCompletions(`restart ${remoteId}`), [])
+  assert.deepEqual(helper.command.getArgumentCompletions("restart b"), [
+    { value: `restart ${localId}`, label: localId },
+  ])
+})
+
+test("when a refresh fails, group suggestions distinguish failure from an unlinked identity", async (t) => {
+  // Arrange
+  const helper = await prepareGroupCommand(
+    t,
+    `
+if (verb !== "_group-complete" || require("node:fs").existsSync("offline")) process.exit(1)
+console.log('{"linked":false,"members":[],"targets":[]}')
+`
   )
+  await helper.createGroupState()
+  const completions = createGroupCompletions(() => undefined)
+  await completions.refresh(helper.scope, helper.ctx.cwd)
+  const unlinked = completions.suggestions(helper.scope)
+  await writeFile(path.join(helper.ctx.cwd, "offline"), "")
+
+  // Act
+  await completions.refresh(helper.scope, helper.ctx.cwd, { force: true })
+
+  // Assert
+  assert.deepEqual(unlinked, { linked: false, members: [], targets: [] })
+  assert.equal(completions.suggestions(helper.scope), undefined)
 })
 
 test("when ordinary OMP starts an enrolled group, it does not become a target", async (t) => {
