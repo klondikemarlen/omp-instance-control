@@ -68,7 +68,6 @@ export async function readGroupCompletions(scope, cwd, launch) {
   }
   return {
     linked: values.linked === true,
-    pending: matches(values.pending, WORDS),
     members: matches(values.members, WORDS),
     targets: matches(values.targets, INSTANCE_ID),
   }

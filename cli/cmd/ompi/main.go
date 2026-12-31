@@ -23,7 +23,7 @@ const controlHelp = `Usage:
   ompi control [help [COMMAND] | version]
   ` + listUsage + `
   ompi control identity
-  ompi control join [--profile NAME] WORDS|PATH
+  ompi control join [--profile NAME] USER@HOST
   ompi control leave [--profile NAME]
   ompi control revoke [--profile NAME] WORDS
   ` + restartUsage + `
@@ -46,7 +46,7 @@ Send queues a follow-up; steer directs the active turn. A submitted
 acknowledgement means handed to the host API, not processed or completed.
 
 After pairing, live controls including restart all span the private group.
-Use 'ompi control help join' for the card exchange and trust boundary.
+Use 'ompi control help join' for reciprocal pairing and the trust boundary.
 `
 
 func main() {
@@ -159,7 +159,7 @@ func runControl(args []string) (int, error) {
 		return runUsage(os.Stdout, args[1:])
 	}
 	switch args[0] {
-	case "identity", "join", "leave", "revoke", "_group-serve", "_group-start", "_group-stop", "_group-complete":
+	case "identity", "join", "leave", "revoke", "_group-serve", "_group-start", "_group-stop", "_group-complete", "_group-introduce":
 		return runGroupCommand(args)
 	}
 	if args[0] == "_restart-targets" {

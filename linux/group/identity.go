@@ -231,19 +231,3 @@ func words(key string) string {
 	}
 	return strings.Join(phrase[:], "-")
 }
-
-func wordForm(value string) bool {
-	for index := range 5 {
-		word, rest, hasMore := strings.Cut(value, "-")
-		if word == "" || hasMore != (index < 4) {
-			return false
-		}
-		for _, letter := range word {
-			if letter < 'a' || letter > 'z' {
-				return false
-			}
-		}
-		value = rest
-	}
-	return true
-}

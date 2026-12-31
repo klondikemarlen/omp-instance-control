@@ -53,7 +53,7 @@ ${nativeSource}
   }
 }
 
-test("when joining from a quoted path, the card stays literal and the code stays private", async (t) => {
+test("when joining a peer, OMP notifies during the wait and asks for confirmation", async (t) => {
   // Arrange
   const { command, ctx, scope, notifications, nativeCalls } = await prepareGroupCommand(
     t,
@@ -63,61 +63,76 @@ const prompt = (kind, text) => console.log(JSON.stringify({ kind, text }))
 async function requestConnection() {
   const replies = require("node:readline").createInterface({ input: process.stdin })
   const next = replies[Symbol.asyncIterator]()
-  prompt("info", "Review full peer fingerprint")
+  prompt("waiting", "Waiting for peer to join")
   prompt("confirm", "Approve this exact profile?")
   if (JSON.parse((await next.next()).value) !== true) process.exit(2)
-  prompt("secret", "Enter one-use code")
-  if (JSON.parse((await next.next()).value) !== "test-code") process.exit(3)
-  process.stdout.write('{"kind":"input",')
-  process.stdout.write('"text":"Save card"}\\n')
-  if (JSON.parse((await next.next()).value) !== "./My Reply.ompi") process.exit(4)
-  prompt("info", "One-use code: shown-only-in-dialog")
   replies.close()
   process.stdin.pause()
 }
 requestConnection()
 `
   )
-  const prompts = []
-  ctx.ui.custom = (factory) => {
-    const { promise, resolve } = Promise.withResolvers()
-    const keybindings = {
-      matches: () => false,
-    }
-    const view = factory(undefined, undefined, keybindings, resolve)
-    prompts.push(view.render(120).slice(2, -2))
-    view.handleInput("\r")
-    return promise
-  }
+  const confirmations = []
   ctx.ui.confirm = async (_title, text, options) => {
-    prompts.push([text, options.initialIndex])
+    confirmations.push([text, options.initialIndex])
     return true
   }
-  ctx.ui.input = async (text, _placeholder, options) => {
-    prompts.push([text, options.secret])
-    return options.secret ? "test-code" : "./My Reply.ompi"
-  }
-  const cardPath = "./cards/a $(touch should-not-exist);'s ompi"
 
   // Act
-  await command.handler(`join "${cardPath}"`, ctx)
+  await command.handler("join alice@workstation --profile work", ctx)
 
   // Assert
   assert.deepEqual(await nativeCalls(), [
     {
-      args: ["control", "join", "--profile", "default", "--ui", "--", cardPath],
+      args: ["control", "join", "--profile", "work", "--ui", "--", "alice@workstation"],
       cwd: ctx.cwd,
       configRoot: scope.configRoot,
     },
   ])
-  assert.deepEqual(prompts, [
-    ["Review full peer fingerprint"],
-    ["Approve this exact profile?", 1],
-    ["Enter one-use code", true],
-    ["Save card", false],
-    ["One-use code: shown-only-in-dialog"],
+  assert.deepEqual(confirmations, [["Approve this exact profile?", 1]])
+  assert.deepEqual(notifications, [
+    { message: "Waiting for peer to join\nPress Ctrl-C to cancel.", level: "info" },
   ])
-  assert.deepEqual(notifications, [])
+})
+
+test("when Ctrl-C cancels a join wait, OMP stops its helper and removes the input listener", async (t) => {
+  // Arrange
+  const { command, ctx, notifications } = await prepareGroupCommand(
+    t,
+    `
+if (verb !== "join") process.exit(9)
+process.on("SIGINT", () => {
+  console.error("Join cancelled by operator")
+  process.exit(1)
+})
+process.stdin.resume()
+console.log(JSON.stringify({ kind: "waiting", text: "Waiting for peer to join" }))
+`
+  )
+  let terminalInput
+  ctx.ui.onTerminalInput = (handler) => {
+    terminalInput = handler
+    return () => {
+      terminalInput = undefined
+    }
+  }
+  const waiting = Promise.withResolvers()
+  const notify = ctx.ui.notify
+  ctx.ui.notify = (message, level) => {
+    notify(message, level)
+    if (message.startsWith("Waiting for peer")) waiting.resolve()
+  }
+
+  // Act
+  const join = command.handler("join alice@localhost", ctx)
+  await waiting.promise
+  const consumed = terminalInput("\u0003")
+  await join
+
+  // Assert
+  assert.deepEqual(consumed, { consume: true })
+  assert.deepEqual(notifications.at(-1), { message: "Join cancelled by operator", level: "info" })
+  assert.equal(terminalInput, undefined)
 })
 
 test("when linked, live commands and completions use the verified launcher", async (t) => {
@@ -128,7 +143,7 @@ test("when linked, live commands and completions use the verified launcher", asy
 switch (verb) {
   case "_group-start": break
   case "_group-complete":
-    console.log(JSON.stringify({ linked: true, pending: [${JSON.stringify(peerWords)}], members: [${JSON.stringify(peerWords)}], targets: [${JSON.stringify(remoteId)}] }))
+    console.log(JSON.stringify({ linked: true, members: [${JSON.stringify(peerWords)}], targets: [${JSON.stringify(remoteId)}] }))
     break
   case "list":
     console.log(JSON.stringify([
@@ -156,10 +171,7 @@ switch (verb) {
   // Act and Assert
   await helper.refreshCompletions(ctx)
 
-  assert.deepEqual(
-    command.getArgumentCompletions("join forest").map((item) => item.value),
-    [`join ${peerWords}`]
-  )
+  assert.deepEqual(command.getArgumentCompletions("join forest"), [])
   assert.deepEqual(
     command.getArgumentCompletions("revoke forest").map((item) => item.value),
     [`revoke ${peerWords}`]
@@ -213,7 +225,7 @@ test("when an identity is not linked, completion still offers local targets", as
   const helper = await prepareGroupCommand(
     t,
     `
-if (verb === "_group-complete") console.log('{"linked":false,"pending":[],"members":[],"targets":[]}')
+if (verb === "_group-complete") console.log('{"linked":false,"members":[],"targets":[]}')
 `
   )
   const localId = "b".repeat(32)
@@ -235,7 +247,7 @@ test("when ordinary OMP starts an enrolled group, it does not become a target", 
   const helper = await prepareGroupCommand(
     t,
     `
-if (verb === "_group-complete") console.log('{"pending":[],"members":[],"targets":[]}')
+if (verb === "_group-complete") console.log('{"members":[],"targets":[]}')
 `
   )
   await helper.createGroupState()
@@ -284,6 +296,36 @@ if (args.includes("--group-aware")) {
     [["restart", "--profile", "default", "--json", "--group-aware", "all"]]
   )
   assert.match(helper.notifications.at(-1).message, /Install or update the native ompi helper/)
+})
+
+test("when displaying identity, OMP shows the fingerprint in the local review", async (t) => {
+  // Arrange
+  const { command, ctx, nativeCalls, notifications } = await prepareGroupCommand(
+    t,
+    `
+if (verb !== "identity") process.exit(9)
+console.log(JSON.stringify({ kind: "info", text: "Fingerprint: forest-silver-ocean-stone-breeze" }))
+`
+  )
+  let review
+  ctx.ui.custom = (factory) => {
+    const { promise, resolve } = Promise.withResolvers()
+    const view = factory(undefined, undefined, { matches: () => false }, resolve)
+    review = view.render(80).join("\n")
+    view.handleInput("\r")
+    return promise
+  }
+
+  // Act
+  await command.handler("identity", ctx)
+
+  // Assert
+  assert.deepEqual(
+    (await nativeCalls()).map(({ args }) => args),
+    [["control", "identity", "--ui"]]
+  )
+  assert.match(review, /Fingerprint: forest-silver-ocean-stone-breeze/)
+  assert.deepEqual(notifications, [])
 })
 
 test("when completing identity, only help is offered", async (t) => {

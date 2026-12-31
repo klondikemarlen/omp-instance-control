@@ -8,11 +8,12 @@ export const PAIRING_HELP = {
   identity: [
     "Usage: /ompi identity",
     "Show the active profile's fingerprint, public key and private route.",
-    "The group administrator can also save a public connection card.",
   ],
   join: [
-    "Usage: /ompi join WORDS|PATH [--profile NAME]",
-    "Quote a card path that contains spaces. Words find only a pending connection.",
+    "Usage: /ompi join USER@HOST [--profile NAME]",
+    "Run join on both sides, each naming the other side's USER@HOST.",
+    "The first side waits up to 15 minutes and remains the group home. Both sides confirm.",
+    "Remote joins require strict noninteractive SSH in both directions.",
   ],
   leave: [
     "Usage: /ompi leave [--profile NAME]",
@@ -346,16 +347,7 @@ function parsePairingArguments(args) {
   const operation = first?.[1]
   if (!Object.hasOwn(PAIRING_HELP, operation)) return undefined
 
-  // Quotes delimit a single argument. Everything inside is literal, not shell syntax.
-  const tokens = []
-  let remaining = args.slice(first[0].length).trimStart()
-  while (remaining) {
-    const word = /^(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/.exec(remaining)
-    if (!word) throw new Error(PAIRING_HELP[operation][0])
-
-    tokens.push(word[1] ?? word[2] ?? word[3])
-    remaining = remaining.slice(word[0].length).trimStart()
-  }
+  const tokens = args.slice(first[0].length).match(/\S+/g) ?? []
 
   const options = { help: { type: "boolean", short: "h" } }
   if (operation !== "identity") {
