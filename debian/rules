@@ -37,9 +37,11 @@ override_dh_auto_install:
 	install -D -m 0644 omp/launcher-context.js debian/omp-instance-control/usr/share/omp-instance-control/omp/launcher-context.js
 	install -D -m 0644 omp/command.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command.js
 	install -D -m 0644 omp/command-arguments.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command-arguments.js
+	install -D -m 0644 omp/command-output.js debian/omp-instance-control/usr/share/omp-instance-control/omp/command-output.js
 	install -D -m 0644 omp/group.js debian/omp-instance-control/usr/share/omp-instance-control/omp/group.js
 	install -D -m 0644 omp/create-group-completions.js debian/omp-instance-control/usr/share/omp-instance-control/omp/create-group-completions.js
 	install -D -m 0644 omp/group-native.js debian/omp-instance-control/usr/share/omp-instance-control/omp/group-native.js
+	install -D -m 0644 omp/run-group-command.js debian/omp-instance-control/usr/share/omp-instance-control/omp/run-group-command.js
 	install -D -m 0644 omp/run-group-pairing.js debian/omp-instance-control/usr/share/omp-instance-control/omp/run-group-pairing.js
 	install -D -m 0644 omp/emergency-restart.js debian/omp-instance-control/usr/share/omp-instance-control/omp/emergency-restart.js
 	install -D -m 0644 omp/fresh-launch.js debian/omp-instance-control/usr/share/omp-instance-control/omp/fresh-launch.js

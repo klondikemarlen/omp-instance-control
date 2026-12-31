@@ -35,7 +35,9 @@ function runNative(verb, operands, { scope, cwd, launch, timeout, onInterrupt })
       }
     )
     const stopListening = onInterrupt?.(() => {
-      if (!interrupted) interrupted = child.kill("SIGINT")
+      if (!interrupted) {
+        interrupted = child.kill("SIGINT")
+      }
     })
   })
 }
@@ -66,11 +68,11 @@ export async function readGroupCompletions(scope, cwd, launch) {
   function matches(items, pattern) {
     return (items ?? []).filter((item) => typeof item === "string" && pattern.test(item))
   }
-  return {
-    linked: values.linked === true,
-    members: matches(values.members, WORDS),
-    targets: matches(values.targets, INSTANCE_ID),
-  }
+
+  const linked = values.linked === true
+  const members = matches(values.members, WORDS)
+  const targets = matches(values.targets, INSTANCE_ID)
+  return { linked, members, targets }
 }
 
 export async function runGroupLive(verb, operands, options) {
