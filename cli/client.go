@@ -21,6 +21,7 @@ type Transport interface {
 // Row is the stable JSON result shape used by list, restart, and send commands.
 type Row struct {
 	Member             string           `json:"member,omitempty"`
+	MemberName         string           `json:"memberName,omitempty"`
 	Batch              string           `json:"batch,omitempty"`
 	Record             *protocol.Record `json:"record,omitempty"`
 	InstanceID         string           `json:"instanceId,omitempty"`

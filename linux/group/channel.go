@@ -27,7 +27,8 @@ import (
 )
 
 const (
-	groupALPN           = "ompi-control/2"
+	groupALPN           = "ompi-control/3"
+	unnamedGroupALPN    = "ompi-control/2"
 	legacyGroupALPN     = "ompi-control/1"
 	groupChildScopeEnv  = "OMPI_CONTROL_CHILD_SCOPE"
 	serviceLockFilename = "service.lock"
@@ -376,7 +377,7 @@ func (n *node) probeService(deadline time.Time) (bool, error) {
 
 	// Pick the action on the same connection that identified the protocol.
 	// A separate shutdown connection could land on another launcher's replacement.
-	if connection.ConnectionState().NegotiatedProtocol == legacyGroupALPN {
+	if connection.ConnectionState().NegotiatedProtocol != groupALPN {
 		_, err := exchangeRPC(connection, request{Action: serviceShutdown})
 		return false, err
 	}
@@ -523,7 +524,9 @@ func (n *node) channelTLSConfig(expectedKey string, allowLegacy bool) (*tls.Conf
 		return nil, n.tlsErr
 	}
 
-	protocols := []string{groupALPN}
+	// Older equal-member services still work as peers. Only a local probe
+	// replaces them so the requesting account can render names immediately.
+	protocols := []string{groupALPN, unnamedGroupALPN}
 	if allowLegacy {
 		protocols = append(protocols, legacyGroupALPN)
 	}
@@ -558,7 +561,12 @@ func (n *node) channelTLSConfig(expectedKey string, allowLegacy bool) (*tls.Conf
 }
 
 func tlsPeerKey(state tls.ConnectionState) (string, error) {
-	if (state.NegotiatedProtocol != groupALPN && state.NegotiatedProtocol != legacyGroupALPN) || len(state.PeerCertificates) != 1 {
+	switch state.NegotiatedProtocol {
+	case groupALPN, unnamedGroupALPN, legacyGroupALPN:
+	default:
+		return "", errors.New("invalid control group TLS identity or protocol")
+	}
+	if len(state.PeerCertificates) != 1 {
 		return "", errors.New("invalid control group TLS identity or protocol")
 	}
 	publicKey, ok := state.PeerCertificates[0].PublicKey.(ed25519.PublicKey)

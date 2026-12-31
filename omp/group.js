@@ -13,7 +13,7 @@ const OBSERVATION_STOPPED =
   "Restart observation stopped. Accepted requests can still restart; check /ompi list for results."
 
 export function hasControlGroup(scope) {
-  // Missing membership state for an existing key must not turn a group restart into a local one.
+  // Let the native helper report incomplete coverage even when membership state is missing.
   const directory = path.join(scope.agentDir, "ompi-control", scope.id)
   return (
     existsSync(path.join(directory, "state.json")) ||

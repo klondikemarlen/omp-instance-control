@@ -45,9 +45,10 @@ func (n *node) restartBatch(caller, revision string, members []memberSnapshot, n
 		}
 		sending.Go(func() {
 			rows, _ := requestRestart(member.transport, true, "") // Uses only the frozen selection.
-			name := words(member.transport.peer.Key)
+			fingerprint := words(member.transport.peer.Key)
 			for index := range rows {
-				rows[index].Member = name
+				rows[index].Member = fingerprint
+				rows[index].MemberName = member.name
 			}
 			perMember[index] = rows
 		})

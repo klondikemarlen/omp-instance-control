@@ -26,6 +26,7 @@ type memberTransport struct {
 
 type memberSnapshot struct {
 	transport memberTransport
+	name      string
 	err       error
 }
 
@@ -44,12 +45,13 @@ func (n *node) live(caller string, r request, roster Roster) (reply, error) {
 			transport := memberTransport{peer: peer, dispatch: func(work request) (reply, error) {
 				return n.dispatch(caller, peer, roster.Revision, work)
 			}}
-			records, err := transport.discover()
-			transport.selected = records
-			members[index] = memberSnapshot{transport: transport, err: err}
+			result, err := transport.discover()
+			transport.selected = result.Records
+			members[index] = memberSnapshot{transport: transport, name: result.MemberName, err: err}
 		})
 	}
 	gathering.Wait()
+	nameMembers(members)
 
 	switch r.Live.Action {
 	case "list", "targets":
@@ -82,6 +84,7 @@ func (n *node) live(caller string, r request, roster Roster) (reply, error) {
 		return reply{}, err
 	}
 	row.Member = words(member.transport.peer.Key)
+	row.MemberName = member.name
 	return reply{Rows: []cli.Row{row}, Done: true}, nil
 }
 
@@ -109,9 +112,10 @@ func instancePrefix(target string) bool {
 
 func memberUnavailable(member memberSnapshot) cli.Row {
 	return cli.Row{
-		Member: words(member.transport.peer.Key),
-		Status: "unreachable",
-		Error:  "Launch count unknown: " + member.err.Error(),
+		Member:     words(member.transport.peer.Key),
+		MemberName: member.name,
+		Status:     "unreachable",
+		Error:      "Launch count unknown: " + member.err.Error(),
 	}
 }
 
@@ -119,27 +123,28 @@ func listMembers(members []memberSnapshot, targetsOnly bool) []cli.Row {
 	perMember := make([][]cli.Row, len(members))
 	var probing sync.WaitGroup
 	for index, member := range members {
-		name := words(member.transport.peer.Key)
 		if member.err != nil {
 			perMember[index] = []cli.Row{memberUnavailable(member)}
 			continue
 		}
+		fingerprint := words(member.transport.peer.Key)
 		if len(member.transport.selected) == 0 {
 			if !targetsOnly {
-				perMember[index] = []cli.Row{{Member: name, Status: "empty"}}
+				perMember[index] = []cli.Row{{Member: fingerprint, MemberName: member.name, Status: "empty"}}
 			}
 			continue
 		}
 		if targetsOnly {
 			for _, record := range member.transport.selected {
-				perMember[index] = append(perMember[index], cli.Row{Member: name, InstanceID: record.InstanceID, Status: "online"})
+				perMember[index] = append(perMember[index], cli.Row{Member: fingerprint, InstanceID: record.InstanceID, Status: "online"})
 			}
 			continue
 		}
 		probing.Go(func() {
 			rows, _ := cli.ListInstances(member.transport) // Reads the already-validated snapshot.
 			for pos := range rows {
-				rows[pos].Member = name
+				rows[pos].Member = fingerprint
+				rows[pos].MemberName = member.name
 				rows[pos].InstanceID = rows[pos].Record.InstanceID
 			}
 			perMember[index] = rows
@@ -201,26 +206,25 @@ func selectMember(members []memberSnapshot, target string) (memberSnapshot, []cl
 	return memberSnapshot{}, rows
 }
 
-func (transport memberTransport) discover() ([]protocol.Record, error) {
+func (transport memberTransport) discover() (reply, error) {
 	result, err := transport.dispatch(request{Action: "records"})
-	if err != nil {
-		return nil, err
-	}
-	if len(result.Records) < 2 {
-		return result.Records, nil
+	if err != nil || len(result.Records) < 2 {
+		return result, err
 	}
 	// Member keys distinguish different profiles even when routes or launch IDs coincide.
 	seen := make(map[string]bool, len(result.Records))
-	return slices.DeleteFunc(result.Records, func(record protocol.Record) bool {
+	result.Records = slices.DeleteFunc(result.Records, func(record protocol.Record) bool {
 		duplicate := seen[record.InstanceID]
 		seen[record.InstanceID] = true
 		return duplicate
-	}), nil
+	})
+	return result, nil
 }
 
 func (transport memberTransport) ReadRecords() ([]protocol.Record, error) {
 	if transport.observe {
-		return transport.discover()
+		result, err := transport.discover()
+		return result.Records, err
 	}
 	return transport.selected, nil
 }
@@ -280,7 +284,7 @@ func (n *node) bridge(sender string, r request) (reply, error) {
 			return reply{}, err
 		}
 		records, err := n.local.ReadRecords()
-		return reply{Records: records}, err
+		return reply{Records: records, MemberName: n.accountName(sender)}, err
 	}
 	if r.Action != "operate" || !validBridgeOperation(r) {
 		return reply{}, denied

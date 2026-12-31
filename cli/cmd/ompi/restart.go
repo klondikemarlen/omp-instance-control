@@ -21,7 +21,9 @@ import (
 const restartUsage = "ompi control restart ID|all [now] [--profile NAME] [--json]"
 const restartHelp = "Usage: " + restartUsage + `
   ` + launchIDHelp + `
-  If peers are unreachable, all restarts reachable targets and reports incomplete coverage.
+  'all' requests restarts for reachable sessions and reports incomplete coverage.
+  If membership cannot be checked before submission, 'all' targets only the
+  selected profile's local sessions. Check list before retrying an unknown result.
   Without now, OMP settles active and queued work without sending a message,
   then replaces the native ompi wrapper and OMP. Explicit exit suppresses relaunch.
   With now, the same wrapper interrupts and reloads OMP and its plugins,
@@ -38,7 +40,7 @@ type restartSelection struct {
 	isEmergency bool
 }
 
-func runRestart(transport cli.Transport, scope protocol.Scope, selection restartSelection, jsonOutput bool) (int, error) {
+func runRestart(transport cli.Transport, scope protocol.Scope, selection restartSelection, jsonOutput bool, coverage []cli.Row) (int, error) {
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
@@ -64,6 +66,7 @@ func runRestart(transport cli.Transport, scope protocol.Scope, selection restart
 		return 1, err
 	}
 
+	rows = append(rows, coverage...)
 	if renderer != nil {
 		renderer.progress(rows)
 	}
