@@ -3,7 +3,8 @@
     "commands": {
       "go": {
         "tool": "golangci-lint",
-        "command": ["./bin/dev", "lint", "go"]
+        "command": ["./bin/dev", "lint", "go"],
+        "scope": "module"
       },
       "javascript": {
         "tool": "eslint",
